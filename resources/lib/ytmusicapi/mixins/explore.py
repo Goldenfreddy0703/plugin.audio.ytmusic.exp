@@ -1,10 +1,10 @@
 from ytmusicapi.mixins._protocol import MixinProtocol
 from ytmusicapi.parsers.explore import *
-from typing import Dict, Any, List
+from ytmusicapi.type_alias import JsonDict, JsonList
 
 
 class ExploreMixin(MixinProtocol):
-    def get_mood_categories(self) -> Dict[str, Any]:
+    def get_mood_categories(self) -> JsonDict:
         """
         Fetch "Moods & Genres" categories from YouTube Music.
 
@@ -49,7 +49,7 @@ class ExploreMixin(MixinProtocol):
             }
 
         """
-        sections: Dict[str, Any] = {}
+        sections: JsonDict = {}
         response = self._send_request("browse", {"browseId": "FEmusic_moods_and_genres"})
         for section in nav(response, SINGLE_COLUMN_TAB + SECTION_LIST):
             title = nav(section, [*GRID, "header", "gridHeaderRenderer", *TITLE_TEXT])
@@ -61,7 +61,20 @@ class ExploreMixin(MixinProtocol):
 
         return sections
 
-    def get_mood_playlists(self, params: str) -> List[Dict[str, Any]]:
+    def get_moods_genres(self, params: str) -> JsonList:
+        """
+        Retrieve a list of songs, playlists, music videos and / or albums for a given "Moods & Genres" category.
+
+        :param params: params obtained by :py:func:`get_mood_categories`
+        :return: List of dictionaries keyed with 'title' text and 'contents', like the output of :py:func:`get_home`
+
+        """
+        response = self._send_request(
+            "browse", {"browseId": "FEmusic_moods_and_genres_category", "params": params}
+        )
+        results = nav(response, SINGLE_COLUMN_TAB + SECTION_LIST)
+        return parse_mixed_content(results)
+    def get_mood_playlists(self, params: str) -> JsonList:
         """
         Retrieve a list of playlists for a given "Moods & Genres" category.
 
@@ -69,25 +82,14 @@ class ExploreMixin(MixinProtocol):
         :return: List of playlists in the format of :py:func:`get_library_playlists`
 
         """
-        playlists = []
-        response = self._send_request(
-            "browse", {"browseId": "FEmusic_moods_and_genres_category", "params": params}
-        )
-        for section in nav(response, SINGLE_COLUMN_TAB + SECTION_LIST):
-            path = []
-            if "gridRenderer" in section:
-                path = GRID_ITEMS
-            elif "musicCarouselShelfRenderer" in section:
-                path = CAROUSEL_CONTENTS
-            elif "musicImmersiveCarouselShelfRenderer" in section:
-                path = ["musicImmersiveCarouselShelfRenderer", "contents"]
-            if len(path):
-                results = nav(section, path)
-                playlists += parse_content_list(results, parse_playlist)
+        return [
+            item
+            for section in self.get_moods_genres(params)
+            for item in section.get("contents", [])
+            if item.get("playlistId")
+        ]
 
-        return playlists
-
-    def get_explore(self) -> Dict[str, Any]:
+    def get_explore(self) -> JsonDict:
         """
         Get latest explore data from YouTube Music.
         The Top Songs chart is only returned when authenticated with a premium account.
@@ -215,12 +217,12 @@ class ExploreMixin(MixinProtocol):
             }
 
         """
-        body: Dict[str, Any] = {"browseId": "FEmusic_explore"}
+        body: JsonDict = {"browseId": "FEmusic_explore"}
 
         response = self._send_request("browse", body)
         results = nav(response, SINGLE_COLUMN_TAB + SECTION_LIST)
 
-        explore: Dict[str, Any] = {}
+        explore: JsonDict = {}
 
         for result in results:
             browse_id = nav(result, CAROUSEL + CAROUSEL_TITLE + NAVIGATION_BROWSE_ID, True)
@@ -228,31 +230,32 @@ class ExploreMixin(MixinProtocol):
                 continue
 
             contents = nav(result, CAROUSEL_CONTENTS)
-            if browse_id == "FEmusic_new_releases_albums":
-                explore["new_releases"] = parse_content_list(contents, parse_album)
+            match browse_id:
+                case "FEmusic_new_releases_albums":
+                    explore["new_releases"] = parse_content_list(contents, parse_album)
 
-            elif browse_id == "FEmusic_moods_and_genres":
-                explore["moods_and_genres"] = [
-                    {"title": nav(genre, CATEGORY_TITLE), "params": nav(genre, CATEGORY_PARAMS)}
-                    for genre in nav(result, CAROUSEL_CONTENTS)
-                ]
+                case "FEmusic_moods_and_genres":
+                    explore["moods_and_genres"] = [
+                        {"title": nav(genre, CATEGORY_TITLE), "params": nav(genre, CATEGORY_PARAMS)}
+                        for genre in nav(result, CAROUSEL_CONTENTS)
+                    ]
 
-            elif browse_id == "FEmusic_top_non_music_audio_episodes":
-                explore["top_episodes"] = parse_content_list(contents, parse_chart_episode, MMRIR)
+                case "FEmusic_top_non_music_audio_episodes":
+                    explore["top_episodes"] = parse_content_list(contents, parse_chart_episode, MMRIR)
 
-            elif browse_id == "FEmusic_new_releases_videos":
-                explore["new_videos"] = parse_content_list(contents, parse_video, MTRIR)
+                case "FEmusic_new_releases_videos":
+                    explore["new_videos"] = parse_content_list(contents, parse_video, MTRIR)
 
-            elif browse_id == playlist_id and playlist_id.startswith("VLPL"):
-                explore["top_songs"] = {
-                    "playlist": playlist_id,
-                    "items": parse_content_list(contents, parse_chart_song, MRLIR),
-                }
+                case playlist_id if playlist_id.startswith("VLPL"):
+                    explore["top_songs"] = {
+                        "playlist": playlist_id,
+                        "items": parse_content_list(contents, parse_chart_song, MRLIR),
+                    }
 
-            elif browse_id == playlist_id and playlist_id.startswith("VLOLA"):
-                explore["trending"] = {
-                    "playlist": playlist_id,
-                    "items": parse_content_list(contents, parse_trending_item, MRLIR),
-                }
+                case playlist_id if playlist_id.startswith("VLOLA"):
+                    explore["trending"] = {
+                        "playlist": playlist_id,
+                        "items": parse_content_list(contents, parse_trending_item, MRLIR),
+                    }
 
         return explore

@@ -4,7 +4,7 @@ import webbrowser
 from collections.abc import KeysView
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Any
+from typing import Any
 
 from requests.structures import CaseInsensitiveDict
 
@@ -12,7 +12,7 @@ from ytmusicapi.auth.oauth.credentials import Credentials, OAuthCredentials
 from ytmusicapi.auth.oauth.models import BaseTokenDict, Bearer, DefaultScope, RefreshableTokenDict
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Token:
     """Base class representation of the YouTubeMusicAPI OAuth token."""
 
@@ -25,7 +25,7 @@ class Token:
     expires_in: int = 0
 
     @staticmethod
-    def members():
+    def members() -> KeysView[str]:
         return Token.__annotations__.keys()
 
     def __repr__(self) -> str:
@@ -52,7 +52,7 @@ class OAuthToken(Token):
     """Wrapper for an OAuth token implementing expiration methods."""
 
     @staticmethod
-    def is_oauth(headers: CaseInsensitiveDict) -> bool:
+    def is_oauth(headers: CaseInsensitiveDict[str]) -> bool:
         return all(key in headers for key in Token.members())
 
     def update(self, fresh_access: BaseTokenDict) -> None:
@@ -70,9 +70,8 @@ class OAuthToken(Token):
 
     @classmethod
     def from_json(cls, file_path: Path) -> "OAuthToken":
-        if file_path.is_file():
-            with open(file_path) as json_file:
-                file_pack = json.load(json_file)
+        with open(file_path, encoding="utf-8") as json_file:
+            file_pack = json.load(json_file)
 
         return cls(**file_pack)
 
@@ -86,10 +85,10 @@ class RefreshingToken(OAuthToken):
     """
 
     #: credentials used for access_token refreshing
-    credentials: Optional[Credentials] = None
+    credentials: Credentials
 
     #: protected/property attribute enables auto writing token values to new file location via setter
-    _local_cache: Optional[Path] = None
+    _local_cache: Path | None = None
 
     def __getattribute__(self, item: str) -> Any:
         """access token setter to auto-refresh if it is expiring"""
@@ -101,7 +100,7 @@ class RefreshingToken(OAuthToken):
         return super().__getattribute__(item)
 
     @property
-    def local_cache(self) -> Optional[Path]:
+    def local_cache(self) -> Path | None:
         return self._local_cache
 
     @local_cache.setter
@@ -112,7 +111,7 @@ class RefreshingToken(OAuthToken):
 
     @classmethod
     def prompt_for_token(
-        cls, credentials: Credentials, open_browser: bool = False, to_file: Optional[str] = None
+        cls, credentials: OAuthCredentials, open_browser: bool = False, to_file: str | None = None
     ) -> "RefreshingToken":
         """
         Method for CLI token creation via user inputs.
@@ -128,13 +127,21 @@ class RefreshingToken(OAuthToken):
             webbrowser.open(url)
         input(f"Go to {url} , finish the login flow and press Enter when done, Ctrl-C to abort")
         raw_token = credentials.token_from_code(code["device_code"])
-        ref_token = cls(credentials=credentials, **raw_token)
-        ref_token.update(ref_token.as_dict())
+        refresh_token_expires_in = raw_token.get("refresh_token_expires_in", raw_token["expires_in"])
+        ref_token = cls(
+            credentials=credentials,
+            access_token=raw_token["access_token"],
+            refresh_token=raw_token["refresh_token"],
+            scope=raw_token["scope"],
+            token_type=raw_token["token_type"],
+            expires_in=refresh_token_expires_in,
+        )
+        ref_token.update(raw_token)
         if to_file:
             ref_token.local_cache = Path(to_file)
         return ref_token
 
-    def store_token(self, path: Optional[str] = None) -> None:
+    def store_token(self, path: str | None = None) -> None:
         """
         Write token values to json file at specified path, defaulting to self.local_cache.
         Operation does not update instance local_cache attribute.

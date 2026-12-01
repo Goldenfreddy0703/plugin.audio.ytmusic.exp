@@ -1,9 +1,9 @@
-from typing import Any, Dict, List
+from ytmusicapi.type_alias import JsonDict, JsonList
 
 from .songs import *
 
 
-def parse_watch_playlist(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def parse_watch_playlist(results: JsonList) -> JsonList:
     tracks = []
     PPVWR = "playlistPanelVideoWrapperRenderer"
     PPVR = "playlistPanelVideoRenderer"
@@ -26,7 +26,7 @@ def parse_watch_playlist(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return tracks
 
 
-def parse_watch_track(data: Dict[str, Any]) -> Dict[str, Any]:
+def parse_watch_track(data: JsonDict) -> JsonDict:
     like_status = None
     for item in nav(data, MENU_ITEMS):
         if TOGGLE_MENU in item:
@@ -38,7 +38,7 @@ def parse_watch_track(data: Dict[str, Any]) -> Dict[str, Any]:
         "videoId": data["videoId"],
         "title": nav(data, TITLE_TEXT),
         "length": nav(data, ["lengthText", "runs", 0, "text"], True),
-        "thumbnail": nav(data, THUMBNAIL),
+        "thumbnail": nav(data, THUMBNAIL, True),
         "likeStatus": like_status,
         "videoType": nav(data, ["navigationEndpoint", *NAVIGATION_VIDEO_TYPE], True),
     }
@@ -60,10 +60,13 @@ def parse_watch_track(data: Dict[str, Any]) -> Dict[str, Any]:
     return track
 
 
-def get_tab_browse_id(watchNextRenderer: Dict[str, Any], tab_id: int) -> Optional[str]:
-    if "unselectable" not in watchNextRenderer["tabs"][tab_id]["tabRenderer"]:
-        return typing.cast(
-            str, watchNextRenderer["tabs"][tab_id]["tabRenderer"]["endpoint"]["browseEndpoint"]["browseId"]
-        )
-    else:
-        return None
+def get_tab_browse_ids(watchNextRenderer: JsonDict) -> dict[str, str]:
+    browse_ids = {}
+    for tab in watchNextRenderer["tabs"]:
+        if "unselectable" in tab["tabRenderer"]:
+            continue
+
+        if browse_endpoint := nav(tab, ["tabRenderer", "endpoint", "browseEndpoint"], True):
+            page_type = nav(browse_endpoint, PAGE_TYPE)
+            browse_ids[page_type] = browse_endpoint["browseId"]
+    return browse_ids

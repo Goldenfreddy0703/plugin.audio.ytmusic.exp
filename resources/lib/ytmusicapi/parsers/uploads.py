@@ -1,10 +1,10 @@
-from typing import List, Dict, Any
+from ytmusicapi.type_alias import JsonList
 
 from ._utils import *
 from .songs import parse_song_album, parse_song_artists
 
 
-def parse_uploaded_items(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def parse_uploaded_items(results: JsonList) -> JsonList:
     songs = []
     for result in results:
         data = result[MRLIR]
@@ -31,7 +31,7 @@ def parse_uploaded_items(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
         title = get_item_text(data, 0)
         like = nav(data, MENU_LIKE_STATUS)
-        thumbnails = nav(data, THUMBNAILS) if "thumbnail" in data else None
+        thumbnails = nav(data, THUMBNAILS, True)
         duration = None
         if "fixedColumns" in data:
             duration = nav(get_fixed_column_item(data, 0), TEXT_RUN_TEXT)

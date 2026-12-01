@@ -428,9 +428,26 @@ class Api:
         else:
             return self.getTrack(video_id)
 
-    def getSongStreamUrl(self, videoId):
-        stream_url = self.getLogin().getStreamUrl(videoId)
-        return stream_url
+    def getSongStreamUrl(self, song_id):
+        #utils.debug()
+        _only_audio = utils.addon.getSettingInt("stream") == 1
+
+        if self._is_youtube_addon_available():
+            utils.log(f"Using YouTube addon for HD video playback: {song_id}", xbmc.LOGINFO)
+            # Return YouTube addon plugin URL - this will trigger YouTube addon to handle playback
+            return f"plugin://plugin.video.youtube/play/?video_id={song_id}{'&audio_only=1' if _only_audio else ''}"
+        else:
+            xbmc.executebuiltin("Notification(%s,%s,5000,%s)" % (utils.plugin, 'Error: YouTube addon not available', utils.addon.getAddonInfo('icon')))
+ 
+    def _is_youtube_addon_available(self):
+        """Check if the official YouTube addon is installed and enabled"""
+        try:
+            import xbmcaddon
+            youtube_addon = xbmcaddon.Addon('plugin.video.youtube')
+            return True
+        except:
+            utils.log("YouTube addon not available", xbmc.LOGDEBUG)
+            return False
 
     def createPlaylist(self, name):
         playlist_id = self.getApi().create_playlist(name)

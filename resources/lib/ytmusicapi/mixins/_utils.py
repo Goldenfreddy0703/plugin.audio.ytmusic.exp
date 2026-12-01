@@ -1,27 +1,30 @@
 import re
-from datetime import date
-from typing import Literal, Union, Optional
+from datetime import datetime, timezone
+from typing import Literal
 
-from ytmusicapi.exceptions import YTMusicUserError
+from ytmusicapi.exceptions import YTMusicGatedError, YTMusicUserError
 from ytmusicapi.models.content.enums import LikeStatus
+from ytmusicapi.navigation import nav
+from ytmusicapi.type_alias import JsonDict
 
 LibraryOrderType = Literal["a_to_z", "z_to_a", "recently_added"]
 
 
-def prepare_like_endpoint(rating: Union[str, LikeStatus]) -> str:
-    if rating == LikeStatus.LIKE:
-        return "like/like"
-    elif rating == LikeStatus.DISLIKE:
-        return "like/dislike"
-    elif rating == LikeStatus.INDIFFERENT:
-        return "like/removelike"
-    elif rating == _:
-        raise YTMusicUserError(
-            f"Invalid rating provided. Use one of {[e.value for e in LikeStatus.__members__.values()]}."
-        )
+def prepare_like_endpoint(rating: str | LikeStatus) -> str:
+    match rating:
+        case LikeStatus.LIKE:
+            return "like/like"
+        case LikeStatus.DISLIKE:
+            return "like/dislike"
+        case LikeStatus.INDIFFERENT:
+            return "like/removelike"
+        case _:
+            raise YTMusicUserError(
+                f"Invalid rating provided. Use one of {[e.value for e in LikeStatus.__members__.values()]}."
+            )
 
 
-def validate_order_parameter(order: Optional[LibraryOrderType]) -> None:
+def validate_order_parameter(order: LibraryOrderType | None) -> None:
     """Validate the provided order, if any
 
     :raises YTMusicUserError: if the provided order is invalid
@@ -55,7 +58,27 @@ def html_to_txt(html_text: str) -> str:
     return html_text
 
 
+def validate_write_response(response: JsonDict) -> None:
+    """Check that YTM performed a write request instead of answering with a dialog.
+
+    A gated request returns HTTP 200 with only a ``showEngagementPanelEndpoint`` action carrying the
+    original request, for the web client to replay once the user has dealt with the dialog.
+
+    :raises YTMusicGatedError: if the request was not performed
+    """
+    panel = nav(response, ["actions", 0, "showEngagementPanelEndpoint"], True)
+    if panel is None:
+        return
+
+    tag = nav(panel, ["identifier", "tag"], True)
+    raise YTMusicGatedError(
+        f"YouTube Music did not perform this request and asked for interaction with its '{tag}' dialog. "
+        "The account may be temporarily restricted from this action."
+    )
+
+
 def get_datestamp() -> int:
     """Returns the number of days since January 1, 1970.
     Currently only used for the signature timestamp in :py:func:`get_song`."""
-    return (date.today() - date.fromtimestamp(0)).days
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - epoch).days

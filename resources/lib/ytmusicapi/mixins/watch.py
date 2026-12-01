@@ -3,18 +3,18 @@ from ytmusicapi.exceptions import YTMusicServerError, YTMusicUserError
 from ytmusicapi.mixins._protocol import MixinProtocol
 from ytmusicapi.parsers.playlists import validate_playlist_id
 from ytmusicapi.parsers.watch import *
-from typing import List, Dict, Any, Union, Optional
+from ytmusicapi.type_alias import JsonList, ParseFuncType, RequestFuncType
 
 
 class WatchMixin(MixinProtocol):
     def get_watch_playlist(
         self,
-        videoId: Optional[str] = None,
-        playlistId: Optional[str] = None,
+        videoId: str | None = None,
+        playlistId: str | None = None,
         limit: int = 25,
         radio: bool = False,
         shuffle: bool = False,
-    ) -> Dict[str, Union[List[Dict[str, Any]], str, None]]:
+    ) -> dict[str, JsonList | str | None]:
         """
         Get a watch list of tracks. This watch playlist appears when you press
         play on a track in YouTube Music.
@@ -130,7 +130,7 @@ class WatchMixin(MixinProtocol):
         is_playlist = False
         if playlistId:
             playlist_id = validate_playlist_id(playlistId)
-            is_playlist = playlist_id.startswith("PL") or playlist_id.startswith("OLA")
+            is_playlist = playlist_id.startswith(("PL", "OLA"))
             body["playlistId"] = playlist_id
 
         if shuffle and playlistId is not None:
@@ -149,8 +149,9 @@ class WatchMixin(MixinProtocol):
             ],
         )
 
-        lyrics_browse_id = get_tab_browse_id(watchNextRenderer, 1)
-        related_browse_id = get_tab_browse_id(watchNextRenderer, 2)
+        browse_ids = get_tab_browse_ids(watchNextRenderer)
+        lyrics_browse_id = browse_ids.get("MUSIC_PAGE_TYPE_TRACK_LYRICS")
+        related_browse_id = browse_ids.get("MUSIC_PAGE_TYPE_TRACK_RELATED")
 
         results = nav(
             watchNextRenderer, [*TAB_CONTENT, "musicQueueRenderer", "content", "playlistPanelRenderer"], True
@@ -164,9 +165,9 @@ class WatchMixin(MixinProtocol):
         playlist = next(
             filter(
                 bool,
-                map(
-                    lambda x: nav(x, ["playlistPanelVideoRenderer", *NAVIGATION_PLAYLIST_ID], True),
-                    results["contents"],
+                (
+                    nav(x, ["playlistPanelVideoRenderer", *NAVIGATION_PLAYLIST_ID], True)
+                    for x in results["contents"]
                 ),
             ),
             None,
@@ -174,10 +175,10 @@ class WatchMixin(MixinProtocol):
         tracks = parse_watch_playlist(results["contents"])
 
         if "continuations" in results:
-            request_func: Callable = lambda additionalParams: self._send_request(
+            request_func: RequestFuncType = lambda additionalParams: self._send_request(
                 endpoint, body, additionalParams
             )
-            parse_func: Callable = lambda contents: parse_watch_playlist(contents)
+            parse_func: ParseFuncType = lambda contents: parse_watch_playlist(contents)
             tracks.extend(
                 get_continuations(
                     results,
@@ -189,4 +190,9 @@ class WatchMixin(MixinProtocol):
                 )
             )
 
-        return dict(tracks=tracks, playlistId=playlist, lyrics=lyrics_browse_id, related=related_browse_id)
+        return {
+            "tracks": tracks,
+            "playlistId": playlist,
+            "lyrics": lyrics_browse_id,
+            "related": related_browse_id,
+        }

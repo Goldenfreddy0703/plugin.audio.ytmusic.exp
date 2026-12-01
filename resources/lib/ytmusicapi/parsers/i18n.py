@@ -20,7 +20,7 @@ from ytmusicapi.parsers.browsing import (
     parse_video,
 )
 from ytmusicapi.parsers.podcasts import parse_episode, parse_podcast
-from typing import List, Dict, Any
+from ytmusicapi.type_alias import JsonDict, JsonList
 
 
 class Parser:
@@ -28,7 +28,7 @@ class Parser:
         self.lang = language
 
     @i18n
-    def get_search_result_types(self) -> List[str]:
+    def get_search_result_types(self) -> list[str]:
         return [
             _("album"),
             _("artist"),
@@ -42,7 +42,7 @@ class Parser:
         ]
 
     @i18n
-    def get_api_result_types(self) -> List[str]:
+    def get_api_result_types(self) -> list[str]:
         return [
             _("single"),
             _("ep"),
@@ -50,7 +50,16 @@ class Parser:
         ]
 
     @i18n
-    def parse_channel_contents(self, results: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def get_song_credit_section_map(self) -> JsonDict:
+        return {
+            _("performed_by"): "performed_by",
+            _("written_by"): "written_by",
+            _("produced_by"): "produced_by",
+            _("music_metadata_provided_by"): "music_metadata_provided_by",
+        }
+
+    @i18n
+    def parse_channel_contents(self, results: JsonList) -> JsonDict:
         categories = [
             ("albums", _("albums"), parse_album, MTRIR),
             ("singles", _("singles & eps"), parse_single, MTRIR),
@@ -61,13 +70,14 @@ class Parser:
             ("episodes", _("episodes"), parse_episode, MMRIR),
             ("podcasts", _("podcasts"), parse_podcast, MTRIR),
         ]
-        artist: Dict[str, Any] = {}
+        artist: JsonDict = {}
         for category, category_local, category_parser, category_key in categories:
             data = [
                 r["musicCarouselShelfRenderer"]
                 for r in results
                 if "musicCarouselShelfRenderer" in r
-                and nav(r, CAROUSEL + CAROUSEL_TITLE)["text"].lower() == category_local.lower()
+                and (title := nav(r, CAROUSEL + CAROUSEL_TITLE, True)) is not None
+                and title["text"].lower() == category_local.lower()
             ]
             if len(data) > 0:
                 artist[category] = {"browseId": None, "results": []}

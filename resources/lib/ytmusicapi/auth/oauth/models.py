@@ -1,9 +1,9 @@
 """models for oauth authentication"""
 
-from typing import Literal, TypedDict, Union
+from typing import Literal, TypedDict
 
-DefaultScope = Union[str, Literal["https://www.googleapis.com/auth/youtube"]]
-Bearer = Union[str, Literal["Bearer"]]
+DefaultScope = str | Literal["https://www.googleapis.com/auth/youtube"]
+Bearer = str | Literal["Bearer"]
 
 
 class BaseTokenDict(TypedDict, total=False):
@@ -20,6 +20,7 @@ class RefreshableTokenDict(BaseTokenDict, total=False):
 
     expires_at: int  #: UNIX epoch timestamp in seconds
     refresh_token: str  #: str used to obtain new access token upon expiration
+    refresh_token_expires_in: int  #: seconds until refresh token expiration from request timestamp
 
 
 class AuthCodeDict(TypedDict, total=False):

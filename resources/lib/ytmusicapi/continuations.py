@@ -1,24 +1,49 @@
 from collections.abc import Callable
-from typing import Any, Optional
+from typing import Any, cast
 
 from ytmusicapi.navigation import nav
-from typing import List, Dict, Any
+from ytmusicapi.type_alias import (
+    JsonDict,
+    JsonList,
+    ParseFuncDictType,
+    ParseFuncType,
+    RequestFuncBodyType,
+    RequestFuncType,
+)
 
 CONTINUATION_TOKEN = ["continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token"]
+COMMAND_EXECUTOR_COMMANDS = [
+    "continuationItemRenderer",
+    "continuationEndpoint",
+    "commandExecutorCommand",
+    "commands",
+]
 CONTINUATION_ITEMS = ["onResponseReceivedActions", 0, "appendContinuationItemsAction", "continuationItems"]
 
 
-def get_continuation_token(results: List[Dict[str, Any]]) -> Optional[str]:
-    return nav(results[-1], CONTINUATION_TOKEN, True)
+def get_continuation_token(results: JsonList) -> str | None:
+    last_result = results[-1]
+
+    if token := nav(last_result, CONTINUATION_TOKEN, True):
+        return cast(str, token)
+
+    # continuation tokens may be nested in a commandExecutorCommand list
+    # (alongside playlistVotingRefreshPopupCommand, for example)
+    commands = nav(last_result, COMMAND_EXECUTOR_COMMANDS, True) or []
+    for command in commands:
+        if nav(command, ["continuationCommand", "request"], True) == "CONTINUATION_REQUEST_TYPE_BROWSE":
+            return cast(str, nav(command, ["continuationCommand", "token"]))
+
+    return None
 
 
 def get_continuations_2025(
-    results: Dict[str, Any],
-    limit: Optional[int],
-    request_func: Callable,
-    parse_func: Callable,
-) -> List[Dict[str, Any]]:
-    items: List[Dict[str, Any]] = []
+    results: JsonDict,
+    limit: int | None,
+    request_func: RequestFuncBodyType,
+    parse_func: ParseFuncType,
+) -> JsonList:
+    items: JsonList = []
     continuation_token = get_continuation_token(results["contents"])
     while continuation_token and (limit is None or len(items) < limit):
         response = request_func({"continuation": continuation_token})
@@ -36,12 +61,12 @@ def get_continuations_2025(
 
 
 def get_reloadable_continuations(
-    results: Dict[str, Any],
+    results: JsonDict,
     continuation_type: str,
-    limit: Optional[int],
-    request_func: Callable,
-    parse_func: Callable,
-) -> List[Dict[str, Any]]:
+    limit: int | None,
+    request_func: RequestFuncType,
+    parse_func: ParseFuncType,
+) -> JsonList:
     """Reloadable continuations are a special case that only exists on the playlists page (suggestions)."""
     additionalParams = get_reloadable_continuation_params(results)
     return get_continuations(
@@ -50,14 +75,14 @@ def get_reloadable_continuations(
 
 
 def get_continuations(
-    results: Dict[str, Any],
+    results: JsonDict,
     continuation_type: str,
-    limit: Optional[int],
-    request_func: Callable,
-    parse_func: Callable,
+    limit: int | None,
+    request_func: RequestFuncType,
+    parse_func: ParseFuncType,
     ctoken_path: str = "",
-    additionalParams: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    additionalParams: str | None = None,
+) -> JsonList:
     """
 
     :param results: result list from request data
@@ -72,7 +97,7 @@ def get_continuations(
     :param additionalParams: Optional additional params to pass to the request func. Default: use get_continuation_params
     :return: list of parsed continuation results
     """
-    items: List[Dict[str, Any]] = []
+    items: JsonList = []
     while "continuations" in results and (limit is None or len(items) < limit):
         additional_params = additionalParams or get_continuation_params(results, ctoken_path)
         response = request_func(additional_params)
@@ -89,15 +114,15 @@ def get_continuations(
 
 
 def get_validated_continuations(
-    results: Dict[str, Any],
+    results: JsonDict,
     continuation_type: str,
     limit: int,
     per_page: int,
-    request_func: Callable,
-    parse_func: Callable,
+    request_func: RequestFuncType,
+    parse_func: ParseFuncType,
     ctoken_path: str = "",
-) -> List[Dict[str, Any]]:
-    items: List[Dict[str, Any]] = []
+) -> JsonList:
+    items: JsonList = []
     while "continuations" in results and len(items) < limit:
         additionalParams = get_continuation_params(results, ctoken_path)
         wrapped_parse_func = lambda raw_response: get_parsed_continuation_items(
@@ -115,18 +140,18 @@ def get_validated_continuations(
 
 
 def get_parsed_continuation_items(
-    response: Dict[str, Any], parse_func: Callable, continuation_type: str
-) -> Dict[str, Any]:
+    response: JsonDict, parse_func: ParseFuncType, continuation_type: str
+) -> JsonDict:
     results = response["continuationContents"][continuation_type]
     return {"results": results, "parsed": get_continuation_contents(results, parse_func)}
 
 
-def get_continuation_params(results: Dict[str, Any], ctoken_path: str = "") -> str:
+def get_continuation_params(results: JsonDict, ctoken_path: str = "") -> str:
     ctoken = nav(results, ["continuations", 0, "next" + ctoken_path + "ContinuationData", "continuation"])
     return get_continuation_string(ctoken)
 
 
-def get_reloadable_continuation_params(results: Dict[str, Any]) -> str:
+def get_reloadable_continuation_params(results: JsonDict) -> str:
     ctoken = nav(results, ["continuations", 0, "reloadContinuationData", "continuation"])
     return get_continuation_string(ctoken)
 
@@ -140,7 +165,7 @@ def get_continuation_string(ctoken: str) -> str:
     return "&ctoken=" + ctoken + "&continuation=" + ctoken
 
 
-def get_continuation_contents(continuation: Dict[str, Any], parse_func: Callable) -> List[Dict[str, Any]]:
+def get_continuation_contents(continuation: JsonDict, parse_func: ParseFuncType) -> JsonList:
     for term in ["contents", "items"]:
         if term in continuation:
             return parse_func(continuation[term])
@@ -149,12 +174,12 @@ def get_continuation_contents(continuation: Dict[str, Any], parse_func: Callable
 
 
 def resend_request_until_parsed_response_is_valid(
-    request_func: Callable,
+    request_func: RequestFuncType,
     request_additional_params: str,
-    parse_func: Callable,
-    validate_func: Callable,
+    parse_func: ParseFuncDictType,
+    validate_func: Callable[[dict[str, Any]], bool],
     max_retries: int,
-) -> Dict[str, Any]:
+) -> JsonDict:
     response = request_func(request_additional_params)
     parsed_object = parse_func(response)
     retry_counter = 0
@@ -168,7 +193,7 @@ def resend_request_until_parsed_response_is_valid(
     return parsed_object
 
 
-def validate_response(response: Dict[str, Any], per_page: int, limit: int, current_count: int) -> bool:
+def validate_response(response: JsonDict, per_page: int, limit: int, current_count: int) -> bool:
     remaining_items_count = limit - current_count
     expected_items_count = min(per_page, remaining_items_count)
 

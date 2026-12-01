@@ -9,12 +9,11 @@ All credit goes to Foreverguest.
 
 # Used libraries and versions
 
-- https://github.com/sigma67/ytmusicapi/tree/1.11.4
-- https://github.com/JuanBindez/pytubefix/tree/v8.12.1
+- https://github.com/sigma67/ytmusicapi/tree/1.12.4
 
 ## Requires:
 
-Kodi 19 Matrix
+Kodi 19 Matrix and Python 3.10 or higher (tested on Libreelect Kodi 21 Omega and Windows Kodi 22 Piers)
 
 # Installation & Updates
 
@@ -48,7 +47,7 @@ For longer-lasting cookies, it is recommended that you do everything in a fresh,
 - Navigate to the plain text file created in the first step and click on OK.
 - YTMusic.Exp converts the raw headers to a headers_auth.json file which is stored in userdata/addon_data/plugin.audio.ytmusic.exp and will authenticate from now on using the information contained therein.
 
-## NEW: Unlimited Playlist Loading (YouTube v3 API)
+## Unlimited Playlist Loading (YouTube v3 API)
 
 This addon now supports loading complete playlists without the 100-song limitation! By default, the addon uses YouTube v3 Data API (the same approach as the successful YouTube addon) to load unlimited playlist items.
 
@@ -97,7 +96,6 @@ From 1.0~beta8 ongoing you can find the releases under [Releases](https://github
 ## TODO:
 
 - [ ] extend headless mode to song, album and playlist context menus
-- [x] implement OAuth login
 - [x] support adaptive streaming
 - [x] add playlist operations
 - [x] add Android/Linux support

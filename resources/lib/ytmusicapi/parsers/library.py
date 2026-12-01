@@ -1,5 +1,5 @@
 from ytmusicapi.continuations import get_continuations
-from typing import List, Dict, Any, Optional
+from ytmusicapi.type_alias import JsonDict, JsonList, ParseFuncType, RequestFuncType
 
 from ._utils import *
 from .browsing import parse_content_list
@@ -8,7 +8,7 @@ from .podcasts import parse_podcast
 from .songs import parse_song_runs
 
 
-def parse_artists(results: List[Dict[str, Any]], uploaded: bool = False) -> List[Dict[str, Any]]:
+def parse_artists(results: JsonList, uploaded: bool = False) -> JsonList:
     artists = []
     for result in results:
         data = result[MRLIR]
@@ -33,7 +33,7 @@ def parse_artists(results: List[Dict[str, Any]], uploaded: bool = False) -> List
     return artists
 
 
-def parse_library_albums(response: Dict[str, Any], request_func: Callable, limit: Optional[int]) -> List[Dict[str, Any]]:
+def parse_library_albums(response: JsonDict, request_func: RequestFuncType, limit: int | None) -> JsonList:
     results = get_library_contents(response, GRID)
     if results is None:
         return []
@@ -49,7 +49,7 @@ def parse_library_albums(response: Dict[str, Any], request_func: Callable, limit
     return albums
 
 
-def parse_albums(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def parse_albums(results: JsonList) -> JsonList:
     albums = []
     for result in results:
         data = result[MTRIR]
@@ -57,7 +57,7 @@ def parse_albums(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         album["browseId"] = nav(data, TITLE + NAVIGATION_BROWSE_ID)
         album["playlistId"] = nav(data, MENU_PLAYLIST_ID, none_if_absent=True)
         album["title"] = nav(data, TITLE_TEXT)
-        album["thumbnails"] = nav(data, THUMBNAIL_RENDERER)
+        album["thumbnails"] = nav(data, THUMBNAIL_RENDERER, True)
 
         if "runs" in data["subtitle"]:
             album["type"] = nav(data, SUBTITLE)
@@ -68,7 +68,7 @@ def parse_albums(results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return albums
 
 
-def parse_library_podcasts(response: Dict[str, Any], request_func: Callable, limit: Optional[int]) -> List[Dict[str, Any]]:
+def parse_library_podcasts(response: JsonDict, request_func: RequestFuncType, limit: int | None) -> JsonList:
     results = get_library_contents(response, GRID)
     if results is None:
         return []
@@ -84,7 +84,7 @@ def parse_library_podcasts(response: Dict[str, Any], request_func: Callable, lim
     return podcasts
 
 
-def parse_library_artists(response: Dict[str, Any], request_func: Callable, limit: Optional[int]) -> List[Dict[str, Any]]:
+def parse_library_artists(response: JsonDict, request_func: RequestFuncType, limit: int | None) -> JsonList:
     results = get_library_contents(response, MUSIC_SHELF)
     if results is None:
         return []
@@ -100,20 +100,19 @@ def parse_library_artists(response: Dict[str, Any], request_func: Callable, limi
     return artists
 
 
-def pop_songs_random_mix(results: Optional[Dict[str, Any]]) -> None:
+def pop_songs_random_mix(results: JsonDict | None) -> None:
     """remove the random mix that conditionally appears at the start of library songs"""
-    if results:
-        if len(results["contents"]) >= 2:
-            results["contents"].pop(0)
+    if results and len(results["contents"]) >= 2:
+        results["contents"].pop(0)
 
 
-def parse_library_songs(response: Dict[str, Any]) -> Dict[str, Any]:
+def parse_library_songs(response: JsonDict) -> JsonDict:
     results = get_library_contents(response, MUSIC_SHELF)
     pop_songs_random_mix(results)
     return {"results": results, "parsed": parse_playlist_items(results["contents"]) if results else results}
 
 
-def get_library_contents(response: Dict[str, Any], renderer: List[str]) -> Optional[Dict[str, Any]]:
+def get_library_contents(response: JsonDict, renderer: list[str]) -> JsonDict | None:
     """
     Find library contents. This function is a bit messy now
     as it is supporting two different response types. Can be

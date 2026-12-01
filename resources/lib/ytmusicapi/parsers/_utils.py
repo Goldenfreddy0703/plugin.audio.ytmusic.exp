@@ -2,13 +2,18 @@ import typing
 from collections.abc import Callable
 from functools import wraps
 from gettext import GNUTranslations
-from typing import TypeVar, Dict, List, Any, Optional
+from typing import ParamSpec, TypeVar
 
 from ytmusicapi.navigation import *
+from ytmusicapi.type_alias import JsonDict, JsonList
 
 from .constants import DOT_SEPARATOR_RUN
 
-def parse_menu_playlists(data: Dict[str, Any], result: Dict[str, Any]) -> None:
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def parse_menu_playlists(data: JsonDict, result: JsonDict) -> None:
     """performs in-place replacement based on :param:data: in :param:result"""
     menu_items = nav(data, MENU_ITEMS, True)
     if menu_items is None:
@@ -30,7 +35,7 @@ def parse_menu_playlists(data: Dict[str, Any], result: Dict[str, Any]) -> None:
             result[watch_key] = watch_id
 
 
-def get_item_text(item: Dict[str, Any], index: int, run_index: int = 0, none_if_absent: bool = False) -> Optional[str]:
+def get_item_text(item: JsonDict, index: int, run_index: int = 0, none_if_absent: bool = False) -> str | None:
     column = get_flex_column_item(item, index)
     if not column:
         return None
@@ -40,7 +45,7 @@ def get_item_text(item: Dict[str, Any], index: int, run_index: int = 0, none_if_
     return typing.cast(str, column["text"]["runs"][run_index]["text"])
 
 
-def get_flex_column_item(item: Dict[str, Any], index: int) -> Optional[Dict[str, Any]]:
+def get_flex_column_item(item: JsonDict, index: int) -> JsonDict | None:
     if (
         len(item["flexColumns"]) <= index
         or "text" not in item["flexColumns"][index]["musicResponsiveListItemFlexColumnRenderer"]
@@ -48,20 +53,20 @@ def get_flex_column_item(item: Dict[str, Any], index: int) -> Optional[Dict[str,
     ):
         return None
 
-    return typing.cast(Dict[str, Any], item["flexColumns"][index]["musicResponsiveListItemFlexColumnRenderer"])
+    return typing.cast(JsonDict, item["flexColumns"][index]["musicResponsiveListItemFlexColumnRenderer"])
 
 
-def get_fixed_column_item(item: Dict[str, Any], index: int) -> Optional[Dict[str, Any]]:
+def get_fixed_column_item(item: JsonDict, index: int) -> JsonDict | None:
     if (
         "text" not in item["fixedColumns"][index]["musicResponsiveListItemFixedColumnRenderer"]
         or "runs" not in item["fixedColumns"][index]["musicResponsiveListItemFixedColumnRenderer"]["text"]
     ):
         return None
 
-    return typing.cast(Dict[str, Any], item["fixedColumns"][index]["musicResponsiveListItemFixedColumnRenderer"])
+    return typing.cast(JsonDict, item["fixedColumns"][index]["musicResponsiveListItemFixedColumnRenderer"])
 
 
-def get_dot_separator_index(runs: List[Dict[str, Any]]) -> int:
+def get_dot_separator_index(runs: JsonList) -> int:
     try:
         index = runs.index(DOT_SEPARATOR_RUN)
     except ValueError:
@@ -70,7 +75,7 @@ def get_dot_separator_index(runs: List[Dict[str, Any]]) -> int:
     return index
 
 
-def parse_duration(duration: Optional[str]) -> Optional[int]:
+def parse_duration(duration: str | None) -> int | None:
     """
     Parse duration to a value in seconds.
 
@@ -93,16 +98,17 @@ class SupportsLang(typing.Protocol):
     lang: GNUTranslations
 
 
-def i18n(method: Callable) -> Callable:
+def i18n(method: Callable[P, R]) -> Callable[P, R]:
     @wraps(method)
-    def _impl(self, *method_args, **method_kwargs):
-        method.__globals__["_"] = self.lang.gettext
-        return method(self, *method_args, **method_kwargs)
+    def _impl(*args: P.args, **kwargs: P.kwargs) -> R:
+        self = args[0]
+        method.__globals__["_"] = self.lang.gettext  # type: ignore
+        return method(*args, **kwargs)
 
     return _impl
 
 
-def parse_id_name(sub_run: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def parse_id_name(sub_run: JsonDict | None) -> JsonDict:
     return {
         "id": nav(sub_run, NAVIGATION_BROWSE_ID, True),
         "name": nav(sub_run, ["text"], True),

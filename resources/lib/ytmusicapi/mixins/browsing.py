@@ -1,12 +1,12 @@
 import re
 import warnings
-from typing import Any, Literal, overload, List, Dict, Optional, Union
+from typing import Any, Literal, overload
 
 from ytmusicapi.continuations import (
     get_continuations,
     get_reloadable_continuation_params,
 )
-from ytmusicapi.helpers import YTM_DOMAIN, sum_total_duration
+from ytmusicapi.helpers import YTM_DOMAIN, parse_description_runs, sum_total_duration
 from ytmusicapi.models.lyrics import LyricLine, Lyrics, TimedLyrics
 from ytmusicapi.parsers.albums import parse_album_header_2024
 from ytmusicapi.parsers.browsing import (
@@ -18,6 +18,7 @@ from ytmusicapi.parsers.browsing import (
 )
 from ytmusicapi.parsers.library import parse_albums
 from ytmusicapi.parsers.playlists import parse_playlist_items
+from ytmusicapi.type_alias import JsonDict, JsonList, ParseFuncType, RequestFuncType
 
 from ..exceptions import YTMusicError, YTMusicUserError
 from ..navigation import *
@@ -26,7 +27,7 @@ from ._utils import get_datestamp
 
 
 class BrowsingMixin(MixinProtocol):
-    def get_home(self, limit: int = 3) -> List[Dict[str, Any]]:
+    def get_home(self, limit: int = 3) -> JsonList:
         """
         Get the home page.
         The home page is structured as titled rows, returning 3 rows of music suggestions at a time.
@@ -135,7 +136,7 @@ class BrowsingMixin(MixinProtocol):
 
         return home
 
-    def get_artist(self, channelId: str) -> Dict[str, Any]:
+    def get_artist(self, channelId: str) -> JsonDict:
         """
         Get information about an artist and their top releases (songs,
         albums, singles, videos, and related artists). The top lists
@@ -170,12 +171,18 @@ class BrowsingMixin(MixinProtocol):
 
             {
                 "description": "Oasis were ...",
+                "descriptionRuns": [
+                    {
+                        "text":"Oasis were ..."
+                    }
+                ],
                 "views": "3,693,390,359 views",
                 "name": "Oasis",
                 "channelId": "UCUDVBtnOQi4c7E8jebpjc9Q",
                 "shuffleId": "RDAOkjHYJjL1a3xspEyVkhHAsg",
                 "radioId": "RDEMkjHYJjL1a3xspEyVkhHAsg",
                 "subscribers": "3.86M",
+                "monthlyListeners": "29.1M",
                 "subscribed": false,
                 "thumbnails": [...],
                 "songs": {
@@ -207,6 +214,7 @@ class BrowsingMixin(MixinProtocol):
                         {
                             "title": "Stand By Me (Mustique Demo)",
                             "thumbnails": [...],
+                            "type": "Single",
                             "year": "2016",
                             "browseId": "MPREb_7MPKLhibN5G"
                         }
@@ -242,20 +250,32 @@ class BrowsingMixin(MixinProtocol):
                     ]
                 }
             }
+
+        The difference between description and descriptionRuns is that description is just the raw text of the description and does not have any knowledge of the hyperlinks in the description.
+        Whereas descriptionRuns is a list of dictionaries which contains the text runs of the description that is aware of the hyperlinks in the description. There are two types of text runs.
+            1. PlainText: which has format {"text": string}
+            2. HyperLink: which has format {"text": string, "url": string}
         """
-        if channelId.startswith("MPLA"):
-            channelId = channelId[4:]
+        channelId = channelId.removeprefix("MPLA")
         body = {"browseId": channelId}
         endpoint = "browse"
         response = self._send_request(endpoint, body)
-        results = nav(response, SINGLE_COLUMN_TAB + SECTION_LIST)
+        # some artist pages use twoColumnBrowseResultsRenderer instead of singleColumn (#929)
+        results = nav(response, SINGLE_COLUMN_TAB + SECTION_LIST, True)
+        if results is None:
+            results = nav(response, [*TWO_COLUMN_RENDERER, *TAB_CONTENT, *SECTION_LIST])
 
-        artist: Dict[str, Any] = {"description": None, "views": None}
+        artist: JsonDict = {"description": None, "descriptionRuns": [], "views": None}
+
         header = response["header"]["musicImmersiveHeaderRenderer"]
         artist["name"] = nav(header, TITLE_TEXT)
         descriptionShelf = find_object_by_key(results, DESCRIPTION_SHELF[0], is_key=True)
         if descriptionShelf:
-            artist["description"] = nav(descriptionShelf, DESCRIPTION)
+            description, description_runs = parse_description_runs(
+                nav(descriptionShelf, DESCRIPTION_RUN_LIST)
+            )
+            artist["description"] = description
+            artist["descriptionRuns"] = description_runs
             artist["views"] = (
                 None
                 if "subheader" not in descriptionShelf
@@ -264,13 +284,24 @@ class BrowsingMixin(MixinProtocol):
         subscription_button = header["subscriptionButton"]["subscribeButtonRenderer"]
         artist["channelId"] = subscription_button["channelId"]
         artist["shuffleId"] = nav(header, ["playButton", "buttonRenderer", *NAVIGATION_PLAYLIST_ID], True)
-        artist["radioId"] = nav(header, ["startRadioButton", "buttonRenderer", *NAVIGATION_PLAYLIST_ID], True)
+        radio_button = nav(header, ["startRadioButton", "buttonRenderer"], True)
+        # the page for the artist's own channelId links the radio with a watchPlaylistEndpoint
+        artist["radioId"] = nav(radio_button, NAVIGATION_PLAYLIST_ID, True) or nav(
+            radio_button, NAVIGATION_WATCH_PLAYLIST_ID, True
+        )
         artist["subscribers"] = nav(subscription_button, ["subscriberCountText", "runs", 0, "text"], True)
+        artist["monthlyListeners"] = nav(header, ["monthlyListenerCount", "runs", 0, "text"], True)
+        artist["monthlyListeners"] = (
+            artist["monthlyListeners"].replace(" monthly audience", "")
+            if artist["monthlyListeners"]
+            else None
+        )
         artist["subscribed"] = subscription_button["subscribed"]
         artist["thumbnails"] = nav(header, THUMBNAILS, True)
         artist["songs"] = {"browseId": None}
-        if "musicShelfRenderer" in results[0]:  # API sometimes does not return songs
-            musicShelf = nav(results[0], MUSIC_SHELF)
+        songs_shelf = find_object_by_key(results, MUSIC_SHELF[0])
+        if songs_shelf:  # API sometimes does not return songs
+            musicShelf = nav(songs_shelf, MUSIC_SHELF)
             if "navigationEndpoint" in nav(musicShelf, TITLE):
                 artist["songs"]["browseId"] = nav(musicShelf, TITLE + NAVIGATION_BROWSE_ID)
             artist["songs"]["results"] = parse_playlist_items(musicShelf["contents"])
@@ -281,8 +312,8 @@ class BrowsingMixin(MixinProtocol):
     ArtistOrderType = Literal["Recency", "Popularity", "Alphabetical order"]
 
     def get_artist_albums(
-        self, channelId: str, params: str, limit: Optional[int] = 100, order: Optional[ArtistOrderType] = None
-    ) -> List[Dict[str, Any]]:
+        self, channelId: str, params: str, limit: int | None = 100, order: ArtistOrderType | None = None
+    ) -> JsonList:
         """
         Get the full list of an artist's albums, singles or shows
 
@@ -343,7 +374,7 @@ class BrowsingMixin(MixinProtocol):
                     {"continuations": [continuation["continuation"]]}
                 )
                 response = request_func(additionalParams)
-                results: Dict[str, Any] = nav(response, SECTION_LIST_CONTINUATION + CONTENT)
+                results: dict[str, Any] = nav(response, SECTION_LIST_CONTINUATION + CONTENT)
             else:
                 raise ValueError(f"Invalid order parameter {order}")
 
@@ -363,7 +394,7 @@ class BrowsingMixin(MixinProtocol):
 
         return albums
 
-    def get_user(self, channelId: str) -> Dict[str, Any]:
+    def get_user(self, channelId: str) -> JsonDict:
         """
         Retrieve a user's page. A user may own videos or playlists.
 
@@ -428,7 +459,7 @@ class BrowsingMixin(MixinProtocol):
         user.update(self.parser.parse_channel_contents(results))
         return user
 
-    def get_user_playlists(self, channelId: str, params: str) -> List[Dict[str, Any]]:
+    def get_user_playlists(self, channelId: str, params: str) -> JsonList:
         """
         Retrieve a list of playlists for a given user.
         Call this function again with the returned ``params`` to get the full list.
@@ -449,7 +480,7 @@ class BrowsingMixin(MixinProtocol):
 
         return user_playlists
 
-    def get_user_videos(self, channelId: str, params: str) -> List[Dict[str, Any]]:
+    def get_user_videos(self, channelId: str, params: str) -> JsonList:
         """
         Retrieve a list of videos for a given user.
         Call this function again with the returned ``params`` to get the full list.
@@ -470,7 +501,7 @@ class BrowsingMixin(MixinProtocol):
 
         return user_videos
 
-    def get_album_browse_id(self, audioPlaylistId: str) -> Optional[str]:
+    def get_album_browse_id(self, audioPlaylistId: str) -> str | None:
         """
         Get an album's browseId based on its audioPlaylistId
 
@@ -491,7 +522,7 @@ class BrowsingMixin(MixinProtocol):
             browse_id = matches.group().strip('"')
         return browse_id
 
-    def get_album(self, browseId: str) -> Dict[str, Any]:
+    def get_album(self, browseId: str) -> JsonDict:
         """
         Get information and tracks of an album
 
@@ -506,6 +537,9 @@ class BrowsingMixin(MixinProtocol):
               "type": "Album",
               "thumbnails": [],
               "description": "Revival is the...",
+              "descriptionRuns": [
+                  {"text": "Revival is the..."},
+              ],
               "artists": [
                 {
                   "name": "Eminem",
@@ -544,6 +578,7 @@ class BrowsingMixin(MixinProtocol):
                     "pin": "AB9zfpJ...",
                     "unpin": "AB9zfpL..."
                   },
+                  "creditsBrowseId": "MPTCiKLU7z_xdYQ"
                 }
               ],
               "other_versions": [
@@ -557,6 +592,8 @@ class BrowsingMixin(MixinProtocol):
               ],
               "duration_seconds": 4657
             }
+
+        For the distinction between description and descriptionRuns. Please refer to get_artist.
         """
         if not browseId or not browseId.startswith("MPRE"):
             raise YTMusicUserError("Invalid album browseId provided, must start with MPRE.")
@@ -564,7 +601,7 @@ class BrowsingMixin(MixinProtocol):
         body = {"browseId": browseId}
         endpoint = "browse"
         response = self._send_request(endpoint, body)
-        album: Dict[str, Any] = parse_album_header_2024(response)
+        album: JsonDict = parse_album_header_2024(response)
 
         results = nav(response, [*TWO_COLUMN_RENDERER, "secondaryContents", *SECTION_LIST_ITEM, *MUSIC_SHELF])
         album["tracks"] = parse_playlist_items(results["contents"], is_album=True)
@@ -587,7 +624,84 @@ class BrowsingMixin(MixinProtocol):
 
         return album
 
-    def get_song(self, videoId: str, signatureTimestamp: Optional[int] = None) -> Dict[str, Any]:
+    def get_song_credits(self, browseId: str) -> JsonDict:
+        """
+        Get credits for a song. Top-level entries are limited to ``performed_by``,
+        ``written_by``, ``produced_by`` and ``music_metadata_provided_by``.
+        If YouTube returns additional data, it will be returned in ``other_sections``.
+
+        :param browseId: browseId for the credits of a song, for example returned as ``creditsBrowseId`` in the tracks of :py:func:`get_album`
+        :return: Dictionary with credit sections.
+
+        Example::
+
+            {
+              "performed_by": {
+                "localized_title": "Performed by"
+                "data": [
+                  "Eminem",
+                  "Beyoncé"
+                ]
+              },
+              "written_by": {
+                "localized_title": "Written by",
+                "data": [
+                  "Marshall Mathers",
+                  "Beyoncé Knowles",
+                  "Holly Hafermann"
+                ]
+              },
+              "produced_by": {
+                "localized_title": "Produced by",
+                "data": [
+                  "Rick Rubin"
+                ]
+              },
+              "music_metadata_provided_by": {
+                "localized_title": "Music metadata provided by"
+                "data": [
+                  "Eminem Catalog PS"
+                ]
+              },
+              "other_sections": [
+                {
+                  "localized_title": "Piano",
+                  "data": [
+                    "Skylar Grey"
+                  ]
+                }
+              ]
+            }
+        """
+        if not browseId or not browseId.startswith("MPTC"):
+            raise YTMusicUserError("Invalid song credits browseId provided, must start with MPTC.")
+
+        body = {"browseId": browseId}
+        endpoint = "browse"
+        response = self._send_request(endpoint, body)
+
+        credits: JsonDict = {"other_sections": []}
+        sections = nav(response, CREDITS_SECTIONS)
+        localized_section_map = self.parser.get_song_credit_section_map()
+        for section in sections:
+            section_content = section["dismissableDialogContentSectionRenderer"]
+
+            section_local_name: str = nav(section_content, TITLE_TEXT)
+            section_snake_case_name = localized_section_map.get(section_local_name)
+
+            section_data = {
+                "localized_title": section_local_name,
+                "data": [item["text"] for item in nav(section_content, SUBTITLE_RUNS)[::2]],
+            }
+
+            if section_snake_case_name is not None:
+                credits[section_snake_case_name] = section_data
+            else:  # pragma: no cover
+                credits["other_sections"].append(section_data)
+
+        return credits
+
+    def get_song(self, videoId: str, signatureTimestamp: int | None = None) -> JsonDict:
         """
         Returns metadata and streaming information about a song or video.
 
@@ -773,7 +887,7 @@ class BrowsingMixin(MixinProtocol):
                 del response[k]
         return response
 
-    def get_song_related(self, browseId: str) -> List[Dict[str, Any]]:
+    def get_song_related(self, browseId: str) -> JsonList:
         """
         Gets related content for a song. Equivalent to the content
         shown in the "Related" tab of the watch panel.
@@ -857,14 +971,14 @@ class BrowsingMixin(MixinProtocol):
         )
 
     @overload
-    def get_lyrics(self, browseId: str, timestamps: Literal[False] = False) -> Optional[Lyrics]:
+    def get_lyrics(self, browseId: str, timestamps: Literal[False] = False) -> Lyrics | None:
         """overload for mypy only"""
 
     @overload
-    def get_lyrics(self, browseId: str, timestamps: Literal[True] = True) -> Optional[Union[Lyrics, TimedLyrics]]:
+    def get_lyrics(self, browseId: str, timestamps: Literal[True] = True) -> Lyrics | TimedLyrics | None:
         """overload for mypy only"""
 
-    def get_lyrics(self, browseId: str, timestamps: Optional[bool] = False) -> Optional[Union[Lyrics, TimedLyrics]]:
+    def get_lyrics(self, browseId: str, timestamps: bool | None = False) -> Lyrics | TimedLyrics | None:
         """
         Returns lyrics of a song or video. When `timestamps` is set, lyrics are returned with
         timestamps, if available.
@@ -916,7 +1030,7 @@ class BrowsingMixin(MixinProtocol):
             response = self._send_request("browse", {"browseId": browseId})
 
         # unpack the response
-        lyrics: Union[Lyrics, TimedLyrics]
+        lyrics: Lyrics | TimedLyrics
         if timestamps and (data := nav(response, TIMESTAMPED_LYRICS, True)) is not None:
             # we got lyrics with timestamps
             assert isinstance(data, dict)
@@ -924,11 +1038,19 @@ class BrowsingMixin(MixinProtocol):
             if "timedLyricsData" not in data:  # pragma: no cover
                 return None
 
-            lyrics = TimedLyrics(
-                lyrics=list(map(LyricLine.from_raw, data["timedLyricsData"])),
-                source=data.get("sourceMessage"),
-                hasTimestamps=True,
-            )
+            raw_lyrics = data["timedLyricsData"]
+            if all("cueRange" in raw_lyric for raw_lyric in raw_lyrics):
+                lyrics = TimedLyrics(
+                    lyrics=list(map(LyricLine.from_raw, raw_lyrics)),
+                    source=data.get("sourceMessage"),
+                    hasTimestamps=True,
+                )
+            else:
+                lyrics = Lyrics(
+                    lyrics="\n".join(raw_lyric["lyricLine"] for raw_lyric in raw_lyrics),
+                    source=data.get("sourceMessage"),
+                    hasTimestamps=False,
+                )
         else:
             lyrics_str = nav(
                 response, ["contents", *SECTION_LIST_ITEM, *DESCRIPTION_SHELF, *DESCRIPTION], True
@@ -958,7 +1080,7 @@ class BrowsingMixin(MixinProtocol):
 
         return YTM_DOMAIN + match.group(1)
 
-    def get_signatureTimestamp(self, url: Optional[str] = None) -> int:
+    def get_signatureTimestamp(self, url: str | None = None) -> int:
         """
         Fetch the `base.js` script from YouTube Music and parse out the
         ``signatureTimestamp`` for use with :py:func:`get_song`.
@@ -976,7 +1098,7 @@ class BrowsingMixin(MixinProtocol):
 
         return int(match.group(1))
 
-    def get_tasteprofile(self) -> Dict[str, Any]:
+    def get_tasteprofile(self) -> JsonDict:
         """
         Fetches suggested artists from taste profile (music.youtube.com/tasteprofile). Must be authenticated.
         Tasteprofile allows users to pick artists to update their recommendations.
@@ -1008,7 +1130,7 @@ class BrowsingMixin(MixinProtocol):
                 }
         return taste_profiles
 
-    def set_tasteprofile(self, artists: List[str], taste_profile: Optional[Dict[str, Any]] = None) -> None:
+    def set_tasteprofile(self, artists: list[str], taste_profile: JsonDict | None = None) -> None:
         """
         Favorites artists to see more recommendations from the artist.
         Use :py:func:`get_tasteprofile` to see which artists are available to be recommended

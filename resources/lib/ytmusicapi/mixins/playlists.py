@@ -1,18 +1,23 @@
+from urllib.parse import parse_qs, urlparse
+
 from ytmusicapi.continuations import *
+from ytmusicapi.enums import ResponseStatus
 from ytmusicapi.exceptions import YTMusicUserError
 from ytmusicapi.helpers import sum_total_duration
+from ytmusicapi.models.content.enums import PlaylistSortOrder, PlaylistVoteEditOptions
 from ytmusicapi.navigation import *
 from ytmusicapi.parsers.browsing import parse_content_list, parse_playlist
 from ytmusicapi.parsers.playlists import *
-from typing import List, Optional, Union, Tuple
+from ytmusicapi.type_alias import JsonDict, JsonList, ParseFuncType, RequestFuncBodyType, RequestFuncType
+
 from ._protocol import MixinProtocol
 from ._utils import *
 
 
 class PlaylistsMixin(MixinProtocol):
     def get_playlist(
-        self, playlistId: str, limit: Optional[int] = 100, related: bool = False, suggestions_limit: int = 0
-    ) -> Dict[str, Any]:
+        self, playlistId: str, limit: int | None = 100, related: bool = False, suggestions_limit: int = 0
+    ) -> JsonDict:
         """
         Returns a list of playlist items
 
@@ -106,12 +111,19 @@ class PlaylistsMixin(MixinProtocol):
                     "pin": "AB9zfpImL2k...",
                     "unpin": "AB9zfpJt6pA..."
                   },
-
+                  "communityVoteStatus": {
+                    "netVoteValue": 12,
+                    "status": "VOTE_STATUS_UPVOTED""
+                  }
+                }
+                  "creditsBrowseId": "MPTCekz1IJ9I0sw"
               ]
             }
 
         The setVideoId is the unique id of this playlist item and
         needed for moving/removing playlist items
+
+        Note that communityVoteStatus can be null if the information is not available (i.e. playlist does not have that setting enabled, the request is not authenticated, ...)
 
         Collaborative playlists replace ``author`` with limited data about ``collaborators``::
             {
@@ -137,18 +149,21 @@ class PlaylistsMixin(MixinProtocol):
         response = request_func("")
 
         request_func_continuations: RequestFuncBodyType = lambda body: self._send_request(endpoint, body)
-        if playlistId.startswith("OLA") or playlistId.startswith("VLOLA"):
+        is_ola = playlistId.startswith(("OLA", "VLOLA"))
+        has_playlist_header = nav(response, [*TWO_COLUMN_RENDERER, *TAB_CONTENT, *SECTION_LIST_ITEM], True)
+        if is_ola and not has_playlist_header:
             return parse_audio_playlist(response, limit, request_func_continuations)
 
         header_data = nav(response, [*TWO_COLUMN_RENDERER, *TAB_CONTENT, *SECTION_LIST_ITEM])
         section_list = nav(response, [*TWO_COLUMN_RENDERER, "secondaryContents", *SECTION])
-        playlist: Dict[str, Any] = {}
+        playlist: JsonDict = {}
         playlist["owned"] = EDITABLE_PLAYLIST_DETAIL_HEADER[0] in header_data
         if not playlist["owned"]:
             header = nav(header_data, RESPONSIVE_HEADER)
+            play_button = find_object_by_key(nav(header, ["buttons"], True) or [], "musicPlayButtonRenderer")
             playlist["id"] = nav(
-                header,
-                ["buttons", 1, "musicPlayButtonRenderer", "playNavigationEndpoint", *WATCH_PLAYLIST_ID],
+                play_button,
+                ["musicPlayButtonRenderer", "playNavigationEndpoint", *WATCH_PLAYLIST_ID],
                 True,
             )
             playlist["privacy"] = "PUBLIC"
@@ -176,7 +191,7 @@ class PlaylistsMixin(MixinProtocol):
         if "continuations" in section_list:
             additionalParams = get_continuation_params(section_list)
             if playlist["owned"] and (suggestions_limit > 0 or related):
-                parse_func: Callable = lambda results: parse_playlist_items(results)
+                parse_func: ParseFuncType = lambda results: parse_playlist_items(results)
                 suggested = request_func(additionalParams)
                 continuation = nav(suggested, SECTION_LIST_CONTINUATION)
                 additionalParams = get_continuation_params(continuation)
@@ -218,7 +233,7 @@ class PlaylistsMixin(MixinProtocol):
         playlist["duration_seconds"] = sum_total_duration(playlist)
         return playlist
 
-    def get_liked_songs(self, limit: int = 100) -> Dict[str, Any]:
+    def get_liked_songs(self, limit: int = 100) -> JsonDict:
         """
         Gets playlist items for the 'Liked Songs' playlist
 
@@ -228,7 +243,7 @@ class PlaylistsMixin(MixinProtocol):
         self._check_auth()
         return self.get_playlist("LM", limit)
 
-    def get_saved_episodes(self, limit: int = 100) -> Dict[str, Any]:
+    def get_saved_episodes(self, limit: int = 100) -> JsonDict:
         """
         Gets playlist items for the 'Liked Songs' playlist
 
@@ -242,9 +257,9 @@ class PlaylistsMixin(MixinProtocol):
         title: str,
         description: str,
         privacy_status: str = "PRIVATE",
-        video_ids: Optional[List[str]] = None,
-        source_playlist: Optional[str] = None,
-    ) -> Union[str, Dict[str, Any]]:
+        video_ids: list[str] | None = None,
+        source_playlist: str | None = None,
+    ) -> str | JsonDict:
         """
         Creates a new empty playlist and returns its id.
 
@@ -263,7 +278,7 @@ class PlaylistsMixin(MixinProtocol):
             msg = f"{title} contains invalid characters: {', '.join(invalid_characters_found)}"
             raise YTMusicUserError(msg)
 
-        body: Dict[str, Any] = {
+        body: JsonDict = {
             "title": title,
             "description": html_to_txt(description),  # YT does not allow HTML tags
             "privacyStatus": privacy_status,
@@ -276,18 +291,47 @@ class PlaylistsMixin(MixinProtocol):
 
         endpoint = "playlist/create"
         response = self._send_request(endpoint, body)
-        return response["playlistId"] if "playlistId" in response else response
+        if "playlistId" in response:
+            playlist_id: str = response["playlistId"]
+            return playlist_id
+
+        validate_write_response(response)
+        return response
+
+    def join_collaborative_playlist(self, playlistId: str, joinCollaborationToken: str) -> str | JsonDict:
+        """
+        Given an invite token, join a collaborative playlist and add it to your library.
+
+        :param playlistId: ID of the playlist to join.
+            If you're already a collaborator, an Unauthorized server error is raised.
+        :param joinCollaborationToken: See :py:func:`edit_playlist`, or ``jct`` in YTM's invite URL
+        :return: Status String or full response
+        """
+        self._check_auth()
+        body: JsonDict = {
+            "playlistId": validate_playlist_id(playlistId),
+            "actions": [
+                {"action": "ACTION_JOIN_COLLABORATION", "joinCollaborationToken": joinCollaborationToken}
+            ],
+        }
+        endpoint = "browse/edit_playlist"
+        response = self._send_request(endpoint, body)
+        result: str | JsonDict = response.get("status", response)
+        return result
 
     def edit_playlist(
         self,
         playlistId: str,
-        title: Optional[str] = None,
-        description: Optional[str] = None,
-        privacyStatus: Optional[str] = None,
-        moveItem: Optional[Union[str, Tuple[str, str]]] = None,
-        addPlaylistId: Optional[str] = None,
-        addToTop: Optional[bool] = None,
-    ) -> Union[str, Dict[str, Any]]:
+        title: str | None = None,
+        description: str | None = None,
+        privacyStatus: str | None = None,
+        collaboration: bool | None = None,
+        moveItem: str | tuple[str, str] | None = None,
+        addPlaylistId: str | None = None,
+        sortOrder: PlaylistSortOrder | None = None,
+        addToTop: bool | None = None,
+        voteOption: PlaylistVoteEditOptions | None = None,
+    ) -> str | JsonDict:
         """
         Edit title, description or privacyStatus of a playlist.
         You may also move an item within a playlist or append another playlist to this playlist.
@@ -296,16 +340,30 @@ class PlaylistsMixin(MixinProtocol):
         :param title: Optional. New title for the playlist
         :param description: Optional. New description for the playlist
         :param privacyStatus: Optional. New privacy status for the playlist
+        :param collaboration: Optional. Enable or disable collaboration.
+            If False and collaboration is not enabled, a Forbidden server error is raised.
+            If True, a new ``joinCollaborationToken`` is returned.
+            Collaborators cannot interact with private playlists.
         :param moveItem: Optional. Move one item before another. Items are specified by setVideoId, which is the
             unique id of this playlist item. See :py:func:`get_playlist`
         :param addPlaylistId: Optional. Id of another playlist to add to this playlist
+        :param sortOrder: Optional. Change the order tracks are returned in. The default is ``MANUAL``.
         :param addToTop: Optional. Change the state of this playlist to add items to the top of the playlist (if True)
             or the bottom of the playlist (if False - this is also the default of a new playlist).
-        :return: Status String or full response
+        :param VoteOption: Optional. Change who can participate in community voting in this playlist.
+            Note that a bad request will be thrown if voteOption is PlaylistVoteEditOptions.COLLABORATORS_ONLY but the playlist is not enabled for collaboration prior to the edit.
+        :return: Status String, ``collaboration`` dict described below, or full response
+
+        Dictionary returned when ``collaboration`` is True and the request is successful::
+
+                {
+                    "status": "STATUS_SUCCEEDED",
+                    "joinCollaborationToken": "kM9wXdRj2p8v_qL3sHBkTz"
+                }
         """
         self._check_auth()
-        body: Dict[str, Any] = {"playlistId": validate_playlist_id(playlistId)}
-        actions = []
+        body: JsonDict = {"playlistId": validate_playlist_id(playlistId)}
+        actions: JsonList = []
         if title:
             actions.append({"action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title})
 
@@ -314,6 +372,11 @@ class PlaylistsMixin(MixinProtocol):
 
         if privacyStatus:
             actions.append({"action": "ACTION_SET_PLAYLIST_PRIVACY", "playlistPrivacy": privacyStatus})
+
+        if collaboration:
+            actions.append({"action": "ACTION_CREATE_COLLABORATION_INVITE_LINK"})
+        elif collaboration is False:
+            actions.append({"action": "ACTION_SET_CLOSED_TO_CONTRIBUTIONS", "closedToContributions": True})
 
         if moveItem:
             action = {
@@ -327,18 +390,37 @@ class PlaylistsMixin(MixinProtocol):
         if addPlaylistId:
             actions.append({"action": "ACTION_ADD_PLAYLIST", "addedFullListId": addPlaylistId})
 
-        if addToTop:
-            actions.append({"action": "ACTION_SET_ADD_TO_TOP", "addToTop": "true"})
+        if sortOrder:
+            actions.append(
+                {"action": "ACTION_SET_PLAYLIST_VIDEO_ORDER", "playlistVideoOrder": sortOrder.value}
+            )
 
         if addToTop is not None:
-            actions.append({"action": "ACTION_SET_ADD_TO_TOP", "addToTop": str(addToTop)})
+            actions.append({"action": "ACTION_SET_ADD_TO_TOP", "addToTop": str(addToTop).lower()})
+
+        if voteOption is not None:
+            actions.append(
+                {
+                    "action": "ACTION_SET_ALLOW_ITEM_VOTE",
+                    "itemVotePermission": voteOption.get_argument_for_request(),
+                }
+            )
 
         body["actions"] = actions
         endpoint = "browse/edit_playlist"
         response = self._send_request(endpoint, body)
-        return response["status"] if "status" in response else response
 
-    def delete_playlist(self, playlistId: str) -> Union[str, Dict[str, Any]]:
+        if collaboration and response.get("status") == ResponseStatus.SUCCEEDED:
+            invite_link = nav(response, ["collaborationInviteLink"])
+            return {
+                "status": response["status"],
+                "joinCollaborationToken": nav(parse_qs(urlparse(invite_link).query), ["jct", 0]),
+            }
+
+        result: str | JsonDict = response.get("status", response)
+        return result
+
+    def delete_playlist(self, playlistId: str) -> str | JsonDict:
         """
         Delete a playlist.
 
@@ -349,15 +431,16 @@ class PlaylistsMixin(MixinProtocol):
         body = {"playlistId": validate_playlist_id(playlistId)}
         endpoint = "playlist/delete"
         response = self._send_request(endpoint, body)
-        return response["status"] if "status" in response else response
+        result: str | JsonDict = response.get("status", response)
+        return result
 
     def add_playlist_items(
         self,
         playlistId: str,
-        videoIds: Optional[List[str]] = None,
-        source_playlist: Optional[str] = None,
+        videoIds: list[str] | None = None,
+        source_playlist: str | None = None,
         duplicates: bool = False,
-    ) -> Union[str, Dict[str, Any]]:
+    ) -> str | JsonDict:
         """
         Add songs to an existing playlist
 
@@ -368,18 +451,29 @@ class PlaylistsMixin(MixinProtocol):
         :return: Status String and a dict containing the new setVideoId for each videoId or full response
         """
         self._check_auth()
-        body: Dict[str, Any] = {"playlistId": validate_playlist_id(playlistId), "actions": []}
+        body: JsonDict = {"playlistId": validate_playlist_id(playlistId), "actions": []}
         if not videoIds and not source_playlist:
             raise YTMusicUserError(
                 "You must provide either videoIds or a source_playlist to add to the playlist"
             )
 
         if videoIds:
+            video_id_counts: dict[str, int] = {}
             for videoId in videoIds:
+                video_id_counts[videoId] = video_id_counts.get(videoId, 0) + 1
+
                 action = {"action": "ACTION_ADD_VIDEO", "addedVideoId": videoId}
                 if duplicates:
                     action["dedupeOption"] = "DEDUPE_OPTION_SKIP"
                 body["actions"].append(action)
+
+            if not duplicates:
+                duplicate_video_ids = [videoId for videoId, count in video_id_counts.items() if count > 1]
+                if duplicate_video_ids:
+                    raise YTMusicUserError(
+                        "Duplicate videoIds provided to add_playlist_items while duplicates=False: "
+                        + ", ".join(duplicate_video_ids)
+                    )
 
         if source_playlist:
             body["actions"].append({"action": "ACTION_ADD_PLAYLIST", "addedFullListId": source_playlist})
@@ -400,7 +494,7 @@ class PlaylistsMixin(MixinProtocol):
         else:
             return response
 
-    def remove_playlist_items(self, playlistId: str, videos: List[Dict[str, Any]]) -> Union[str, Dict[str, Any]]:
+    def remove_playlist_items(self, playlistId: str, videos: JsonList) -> str | JsonDict:
         """
         Remove songs from an existing playlist
 
@@ -416,7 +510,7 @@ class PlaylistsMixin(MixinProtocol):
                 "Cannot remove songs, because setVideoId is missing. Do you own this playlist?"
             )
 
-        body: Dict[str, Any] = {"playlistId": validate_playlist_id(playlistId), "actions": []}
+        body: JsonDict = {"playlistId": validate_playlist_id(playlistId), "actions": []}
         for video in videos:
             body["actions"].append(
                 {
@@ -428,4 +522,5 @@ class PlaylistsMixin(MixinProtocol):
 
         endpoint = "browse/edit_playlist"
         response = self._send_request(endpoint, body)
-        return response["status"] if "status" in response else response
+        result: str | JsonDict = response.get("status", response)
+        return result

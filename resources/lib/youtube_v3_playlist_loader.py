@@ -62,6 +62,7 @@ class YouTubeV3PlaylistLoader:
             
             # Now get unlimited tracks from YouTube v3 API
             items = []
+            videoIds = set()
             page_token = ''
             page_count = 0
             
@@ -74,7 +75,15 @@ class YouTubeV3PlaylistLoader:
                     break
                 
                 if page_items:
-                    items.extend(page_items)
+                    # Extend existing list with unique playlistIDs
+                    for page_item in page_items:
+                        videoId = page_item['snippet']['resourceId']['videoId']
+                        if videoId in videoIds:
+                            next_page_token = None
+                        else:
+                            videoIds.add(videoId)
+                            items.append(page_item)
+
                     page_count += 1
                     xbmc.log(f"[YTMusic YouTube v3] Page {page_count}: Added {len(page_items)} items, total: {len(items)}", xbmc.LOGDEBUG)
                 

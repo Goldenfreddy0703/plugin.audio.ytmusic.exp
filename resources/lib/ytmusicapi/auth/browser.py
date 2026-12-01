@@ -1,6 +1,5 @@
 import json
 import platform
-from typing import Optional
 
 from requests.structures import CaseInsensitiveDict
 
@@ -8,16 +7,16 @@ from ytmusicapi.exceptions import YTMusicError, YTMusicUserError
 from ytmusicapi.helpers import *
 
 
-def is_browser(headers: CaseInsensitiveDict) -> bool:
+def is_browser(headers: CaseInsensitiveDict[str]) -> bool:
     browser_structure = {"authorization", "cookie"}
     return all(key in headers for key in browser_structure)
 
 
-def setup_browser(filepath: Optional[str] = None, headers_raw: Optional[str] = None) -> str:
+def setup_browser(filepath: str | None = None, headers_raw: str | None = None) -> str:
     contents = []
     if not headers_raw:
         eof = "Ctrl-D" if platform.system() != "Windows" else "'Enter, Ctrl-Z, Enter'"
-        print(f"Please paste the request headers from Firefox and press {eof} to continue:")
+        print(f"Please paste the request headers from Firefox or Chrome/Edge and press {eof} to continue:")
         while True:
             try:
                 line = input()
@@ -40,6 +39,15 @@ def setup_browser(filepath: Optional[str] = None, headers_raw: Optional[str] = N
             if len(header) == 1:
                 if chrome_remembered_key:  # pragma: no cover
                     user_headers[chrome_remembered_key] = header[0]
+                    if not header[0].endswith(":") and (
+                        chrome_remembered_key != "Decoded" or header[0] == "}"
+                    ):
+                        # support chrome format with or without colons for headers
+                        # and handle corner case of "Decoded:" multi-line header
+                        chrome_remembered_key = ""
+                else:  # pragma: no cover
+                    # set key when header does not end in colon
+                    chrome_remembered_key = header[0]
                 continue
 
             user_headers[header[0].lower()] = ": ".join(header[1:])
@@ -47,7 +55,7 @@ def setup_browser(filepath: Optional[str] = None, headers_raw: Optional[str] = N
     except Exception as e:
         raise YTMusicError(f"Error parsing your input, please try again. Full error: {e}") from e
 
-    missing_headers = {"cookie", "x-goog-authuser"} - set(k.lower() for k in user_headers.keys())
+    missing_headers = {"cookie", "x-goog-authuser"} - {k.lower() for k in user_headers}
     if missing_headers:
         raise YTMusicUserError(
             "The following entries are missing in your headers: "
@@ -56,7 +64,7 @@ def setup_browser(filepath: Optional[str] = None, headers_raw: Optional[str] = N
         )
 
     ignore_headers = {"host", "content-length", "accept-encoding"}
-    for key in user_headers.copy().keys():
+    for key in user_headers.copy():
         if key.startswith("sec") or key in ignore_headers:
             user_headers.pop(key, None)
 

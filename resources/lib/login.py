@@ -8,9 +8,6 @@ import xbmcvfs
 
 import requests
 
-from pytubefix import YouTube
-from pytubefix.exceptions import VideoUnavailable
-
 from ytmusicapi import setup
 from ytmusicapi import YTMusic
 from ytmusicapi.auth.oauth import OAuthCredentials
@@ -21,25 +18,6 @@ OAuthInfo = {
     'client_secret': utils.client_secret}
 
 class Login:
-
-    class MusicPremiumOnly(VideoUnavailable):
-        """Video is music-premium-only.
-
-        YouTube has special videos that are only viewable to users who have
-        subscribed to YouTube Music Premium.
-        """
-
-        def __init__(self, video_id: str):
-            """
-            :param str video_id:
-                A YouTube video identifier.
-            """
-            self.video_id = video_id
-            super().__init__(self.video_id)
-
-        @property
-        def error_string(self):
-            return f'{self.video_id} is a music-premium-only video'
 
     def __init__(self):
 
@@ -166,81 +144,6 @@ class Login:
             utils.log("Loading auth from cache")
             credentials = json.loads(utils.get_mem_cache('oauth'))
             return True            
-
-
-    def getStreamUrl(self, song_id):
-        utils.log("getStreamUrl song id: %s " % (song_id), xbmc.LOGDEBUG)
-        streamInfo = dict(self.ytmusicapi.get_song(song_id)['streamingData'])
-        # utils.log("STREAM_DATA " + repr(streamInfo))
-        if not 'formats' in streamInfo and 'adaptiveFormats' in streamInfo and 'url' in streamInfo["adaptiveFormats"][0]:
-            return streamInfo["adaptiveFormats"][0]['url']
-        # return YouTube('http://youtube.com/watch?v='+song_id).streams.get_audio_only().url
-        
-        streams = []
-        _only_audio = utils.addon.getSettingInt("stream") == 1
-        _use_youtube_addon = utils.addon.getSettingBool("use_youtube_addon")
-        
-        # Check if user wants to use YouTube addon for video playback (HD quality)
-        if _use_youtube_addon:
-            if self._is_youtube_addon_available():
-                utils.log(f"Using YouTube addon for HD video playback: {song_id}", xbmc.LOGINFO)
-                # Return YouTube addon plugin URL - this will trigger YouTube addon to handle playback
-                return f"plugin://plugin.video.youtube/play/?video_id={song_id}{'&audio_only=1' if _only_audio else ''}"
-            else:
-                utils.log("YouTube addon not available, falling back to direct stream", xbmc.LOGWARNING)
-        
-        try:
-            streams = YouTube('http://youtube.com/watch?v=' + song_id).streams
-            utils.log(f"Playing {song_id} without OAuth.")
-        except self.MusicPremiumOnly:
-            if utils.addon.getSetting('useOAuth') != 'true':
-                dialog = xbmcgui.Dialog()
-                dialog.ok(utils.addon.getLocalizedString(30414), utils.addon.getLocalizedString(30415))
-                return None
-            else:
-                try:
-                    streams = YouTube('http://youtube.com/watch?v=' + song_id, use_oauth=True, allow_oauth_cache=True).streams
-                    utils.log(f"Playing {song_id} with OAuth.")
-                except Exception:
-                    raise
-        except VideoUnavailable:
-            _only_audio = True
-
-        if len(streams) == 0:
-            # No (public) youtube video found TODO Use youtube api in addition (https://github.com/Goldenfreddy0703/plugin.audio.ytmusic.exp/issues/6)
-            utils.log("No streams found for video: " + song_id)
-            return None
-
-        for str in streams:
-            utils.log(str, xbmc.LOGDEBUG)
-        # return only audio stream?    
-        try:
-            if(_only_audio):
-                selected = streams.filter(only_audio=True).order_by('bitrate').desc().first()
-            else:
-                selected = streams.filter(progressive=True).order_by('resolution').desc().first()
-            
-            if selected is None:
-                utils.log("No suitable stream found for video: " + song_id)
-                return None
-                
-            utils.log("SELECTED: " + repr(selected))
-            return selected.url
-        except Exception as e:
-            utils.log("Error selecting stream for video " + song_id + ": " + str(e))
-            return None
-    
-    def _is_youtube_addon_available(self):
-        """Check if the official YouTube addon is installed and enabled"""
-        try:
-            import xbmcaddon
-            youtube_addon = xbmcaddon.Addon('plugin.video.youtube')
-            utils.log("YouTube addon detected: " + youtube_addon.getAddonInfo('version'), xbmc.LOGDEBUG)
-            return True
-        except:
-            utils.log("YouTube addon not available", xbmc.LOGDEBUG)
-            return False
-
 
 
     def request_device_and_user_code(self, client_id='') -> Tuple[bool, dict]:

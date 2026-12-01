@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
-from typing import List, Dict, Any, Optional
+from ytmusicapi.type_alias import JsonDict
 
 
 @dataclass
@@ -20,7 +20,7 @@ class LyricLine:
     id: int
 
     @classmethod
-    def from_raw(cls, raw_lyric: Dict[str, Any]) -> "LyricLine":
+    def from_raw(cls, raw_lyric: JsonDict) -> "LyricLine":
         """
         Converts lyrics in the format from the api to a more reasonable format
 
@@ -37,11 +37,11 @@ class LyricLine:
 
 class Lyrics(TypedDict):
     lyrics: str
-    source: Optional[str]
+    source: str | None
     hasTimestamps: Literal[False]
 
 
 class TimedLyrics(TypedDict):
-    lyrics: List[LyricLine]
-    source: Optional[str]
+    lyrics: list[LyricLine]
+    source: str | None
     hasTimestamps: Literal[True]

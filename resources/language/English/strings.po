@@ -539,6 +539,10 @@ msgctxt "#30182"
 msgid "API Client Secret"
 msgstr ""
 
+msgctxt "#30183"
+msgid "Allow developer keys"
+msgstr ""
+
 msgctxt "#30189"
 msgid "Use Internal API Fallback (for playlists >100 songs)"
 msgstr ""
@@ -549,10 +553,6 @@ msgstr ""
 
 msgctxt "#30191"
 msgid "YouTube Data API v3 Key (for unlimited playlists)"
-msgstr ""
-
-msgctxt "#30608"
-msgid "Allow developer keys"
 msgstr ""
 
 ####

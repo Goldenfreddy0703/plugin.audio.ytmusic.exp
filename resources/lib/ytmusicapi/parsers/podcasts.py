@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from typing import List, Dict, Any
+from ytmusicapi.type_alias import JsonDict, JsonList
 
 from .songs import *
 
@@ -24,11 +24,11 @@ class Link(DescriptionElement):
 
 @dataclass
 class Timestamp(DescriptionElement):
-    seconds: int
+    seconds: int | None
 
 
 @dataclass
-class Description(List[DescriptionElement]):
+class Description(list[DescriptionElement]):
     def __init__(self, *args: Any, **kwargs: Any):
         super().__init__(args[0])
 
@@ -37,14 +37,14 @@ class Description(List[DescriptionElement]):
         return "".join(str(element) for element in self)
 
     @classmethod
-    def from_runs(cls, description_runs: List[Dict[str, Any]]) -> "Description":
+    def from_runs(cls, description_runs: JsonList) -> "Description":
         """parse the description runs into a usable format
 
         :param description_runs: the original description runs
 
         :return: List of text (str), timestamp (int) and link values (Link object)
         """
-        elements: List[DescriptionElement] = []
+        elements: list[DescriptionElement] = []
         for run in description_runs:
             navigationEndpoint = nav(run, ["navigationEndpoint"], True)
             if navigationEndpoint:
@@ -54,7 +54,7 @@ class Description(List[DescriptionElement]):
                 elif "watchEndpoint" in navigationEndpoint:
                     element = Timestamp(
                         text=run["text"],
-                        seconds=nav(navigationEndpoint, ["watchEndpoint", "startTimeSeconds"]),
+                        seconds=nav(navigationEndpoint, ["watchEndpoint", "startTimeSeconds"], True),
                     )
             else:
                 element = DescriptionElement(text=nav(run, ["text"], True))  # type: ignore
@@ -64,7 +64,7 @@ class Description(List[DescriptionElement]):
         return cls(elements)
 
 
-def parse_base_header(header: Dict[str, Any]) -> Dict[str, Any]:
+def parse_base_header(header: JsonDict) -> JsonDict:
     """parse common left hand side (header) items of an episode or podcast page"""
     strapline = nav(header, ["straplineTextOne"])
 
@@ -76,11 +76,11 @@ def parse_base_header(header: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "author": author if author["name"] else None,
         "title": nav(header, TITLE_TEXT),
-        "thumbnails": nav(header, THUMBNAILS),
+        "thumbnails": nav(header, THUMBNAILS, True),
     }
 
 
-def parse_podcast_header(header: Dict[str, Any]) -> Dict[str, Any]:
+def parse_podcast_header(header: JsonDict) -> JsonDict:
     metadata = parse_base_header(header)
     metadata["description"] = nav(header, ["description", *DESCRIPTION_SHELF, *DESCRIPTION], True)
     metadata["saved"] = nav(header, ["buttons", 1, *TOGGLED_BUTTON])
@@ -88,7 +88,7 @@ def parse_podcast_header(header: Dict[str, Any]) -> Dict[str, Any]:
     return metadata
 
 
-def parse_episode_header(header: Dict[str, Any]) -> Dict[str, Any]:
+def parse_episode_header(header: JsonDict) -> JsonDict:
     metadata = parse_base_header(header)
     metadata["date"] = nav(header, [*SUBTITLE])
     progress_renderer = nav(header, ["progress", *PROGRESS_RENDERER])
@@ -105,9 +105,9 @@ def parse_episode_header(header: Dict[str, Any]) -> Dict[str, Any]:
     return metadata
 
 
-def parse_episode(data: Dict[str, Any]) -> Dict[str, Any]:
+def parse_episode(data: JsonDict) -> JsonDict:
     """Parses a single episode under "Episodes" on a channel page or on a podcast page"""
-    thumbnails = nav(data, THUMBNAILS)
+    thumbnails = nav(data, THUMBNAILS, True)
     date = nav(data, SUBTITLE, True)
     duration = nav(data, ["playbackProgress", *PROGRESS_RENDERER, *DURATION_TEXT], True)
     title = nav(data, TITLE_TEXT)
@@ -129,7 +129,7 @@ def parse_episode(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def parse_episode_flat(data: Dict[str, Any]) -> Dict[str, Any]:
+def parse_episode_flat(data: JsonDict) -> JsonDict:
     return {
         "title": nav(get_flex_column_item(data, 0), TEXT_RUN_TEXT),
         "podcast": parse_id_name(nav(get_flex_column_item(data, 1), TEXT_RUN)),
@@ -138,16 +138,16 @@ def parse_episode_flat(data: Dict[str, Any]) -> Dict[str, Any]:
         "playlistId": nav(data, [*PLAY_BUTTON, "playNavigationEndpoint", *WATCH_PLAYLIST_ID]),
         "videoType": nav(data, [*PLAY_BUTTON, "playNavigationEndpoint", *NAVIGATION_VIDEO_TYPE]),
         "date": nav(get_flex_column_item(data, 2), TEXT_RUN_TEXT),
-        "thumbnails": nav(data, THUMBNAILS),
+        "thumbnails": nav(data, THUMBNAILS, True),
     }
 
 
-def parse_podcast(data: Dict[str, Any]) -> Dict[str, Any]:
+def parse_podcast(data: JsonDict) -> JsonDict:
     """Parses a single podcast under "Podcasts" on a channel page"""
     return {
         "title": nav(data, TITLE_TEXT),
         "channel": parse_id_name(nav(data, [*SUBTITLE_RUNS, 0], True)),
         "browseId": nav(data, TITLE + NAVIGATION_BROWSE_ID),
         "podcastId": nav(data, THUMBNAIL_OVERLAY, True),
-        "thumbnails": nav(data, THUMBNAIL_RENDERER),
+        "thumbnails": nav(data, THUMBNAIL_RENDERER, True),
     }

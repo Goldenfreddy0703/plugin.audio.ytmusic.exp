@@ -1,7 +1,34 @@
 from abc import ABCMeta
+import utils
 import re
 
-duration_regex = re.compile("((\d+)\swks)?\s?((\d+)\sd)?\s?((\d+)\shr)?\s?((\d+)\smin)?\s?((\d+)\ssec)?")
+#duration_regex = re.compile("((\d+)\swks)?\s?((\d+)\sd)?\s?((\d+)\shr)?\s?((\d+)\smin)?\s?((\d+)\ssec)?")
+duration_pattern = re.compile(
+    r"""
+    ^\s*
+    (?:
+        # 1:23:45 or 48:05 or 2:16
+        (?:
+            (?:(\d+):)?      # hours (optional)
+            (\d+)            # minutes
+            :
+            (\d+)            # seconds
+        )
+        |
+        # 1 hour, 17 minutes / 25 min / 3 min 26 sec
+        (?:
+            (?:(\d+)\s*w(?:(?:ee)?k)?s?)?\s*,?\s*
+            (?:(\d+)\s*d(?:ay)?s?)?\s*,?\s*
+            (?:(\d+)\s*h(?:our)?s?)?\s*,?\s*
+            (?:(\d+)\s*m(?:in(?:ute)?)?s?)?\s*,?\s*
+            (?:(\d+)\s*s(?:ec(?:ond)?)?s?)?
+        )
+    )
+    \s*$
+    """,
+    re.IGNORECASE | re.VERBOSE
+)
+
 
 class YTMusicItemWrapper(metaclass=ABCMeta): 
     '''
@@ -45,47 +72,43 @@ class YTMusicItemWrapper(metaclass=ABCMeta):
             else:
                 return ''
         else:
-            return self._item['artist']
+            return self._item['artist'] if 'artist' in self._item else ''
 
     @property
     def artist_id(self):
         if 'artists' in self._item:
             if isinstance(self._item['artists'], list) and len(self._item['artists']) > 0:
                 name = self._item['artists'][0]['name']
-                return self._item['artists'][0]['id'] if name not in ['Song', 'Album', 'Single'] else self._item['artists'][1]['id']
+                artist_item = self._item['artists'][0] if name not in ['Song', 'Album', 'Single'] else self._item['artists'][1]
+                return artist_item['id'] if 'id' in artist_item else None
 
 
     @property
     def duration(self):
-        import xbmc
-        track_title = self._item.get('title', 'Unknown')
-        
-        # Log all available duration-related fields for debugging
-        debug_info = {
-            'duration_seconds': self._item.get('duration_seconds'),
-            'lengthSeconds': self._item.get('lengthSeconds'),
-            'duration': self._item.get('duration'),
-            'duration_text': self._item.get('duration_text'),
-        }
-        xbmc.log(f"[YtMusicEXP-1.0~beta36] WRAPPER DURATION DEBUG for '{track_title}': {debug_info}", xbmc.LOGINFO)
-        
         if 'duration_seconds' in self._item:
-            result = int(self._item['duration_seconds'])
-            xbmc.log(f"[YtMusicEXP-1.0~beta36] WRAPPER: Using duration_seconds={result} for '{track_title}'", xbmc.LOGINFO)
-            return result
+            return int(self._item['duration_seconds'])
         elif 'lengthSeconds' in self._item:
-            result = int(self._item['lengthSeconds'])
-            xbmc.log(f"[YtMusicEXP-1.0~beta36] WRAPPER: Using lengthSeconds={result} for '{track_title}'", xbmc.LOGINFO)
-            return result
+            return int(self._item['lengthSeconds'])
         elif 'duration' in self._item and isinstance(self._item['duration'], str):
-            dur = self._item['duration'].split(':')
-            duration = int(dur[-2]) * 60 + int(dur[-1])
-            if len(dur) > 2:
-                duration = duration + int(dur[-3]) * 60 * 60
-            xbmc.log(f"[YtMusicEXP-1.0~beta36] WRAPPER: Parsed duration string '{self._item['duration']}' to {duration} for '{track_title}'", xbmc.LOGINFO)
+            m = duration_pattern.match(self._item['duration'])
+            if not m:
+                return None
+
+            if m.group(2) is not None:  # colon format
+                hours = int(m.group(1) or 0)
+                minutes = int(m.group(2))
+                seconds = int(m.group(3))
+            else:  # word format
+                weeks = int(m.group(4) or 0)
+                days = int(m.group(5) or 0)
+                hours = int(m.group(6) or 0)
+                minutes = int(m.group(7) or 0)
+                seconds = int(m.group(8) or 0)
+
+            duration = (((weeks * 7 + days) * 24 + hours) * 60 + minutes) * 60 + seconds
+            utils.log(f"WRAPPER: Parsed duration string '{self._item['duration']}' to {duration}")
             return duration
         else:
-            xbmc.log(f"[YtMusicEXP-1.0~beta36] WRAPPER: No duration found for '{track_title}', returning 0", xbmc.LOGWARNING)
             return 0
 
 
@@ -159,11 +182,11 @@ class Song(YTMusicItemWrapper):
 
     @property
     def add_token(self) -> str:
-        return self._item['feedbackTokens']['add'] if 'feedbackTokens' in self._item else None
+        return self._item['feedbackTokens']['add'] if 'feedbackTokens' in self._item and isinstance(self._item['feedbackTokens'], list) else None
 
     @property
     def remove_token(self) -> str:
-        return self._item['feedbackTokens']['remove'] if 'feedbackTokens' in self._item else None
+        return self._item['feedbackTokens']['remove'] if 'feedbackTokens' in self._item and isinstance(self._item['feedbackTokens'], list) else None
 
     @property
     def is_library_item(self)->bool:
@@ -470,7 +493,11 @@ class LibraryAlbum(Album):
     def album_id(self):
         return self._item['album_id']
 
-   
+    @property
+    def artist_name(self):
+        return self._item['artist']
+
+
 class HomeAlbum(Album):
     '''
     Wrapper Class for an album obtained from YTMusic.get_home() function
@@ -595,21 +622,9 @@ class Podcast(YTMusicItemWrapper):
 class Episode(Video):
     '''
     Wrapper Class for episodes, a special class of videos
-    '''	
+    '''
 
-    @property
-    def duration(self):
-        if 'duration' in self._item and not self._item['duration'] is None:
-            dm = duration_regex.search(self._item['duration']) # ((\d+)\swks)?\s?((\d+)\sd)?\s?((\d+)\shr)?\s?((\d+)\smin)?\s?((\d+)\ssec)?
-            if dm:
-                return (((int(dm.group(2) or 0) * 7
-                + int(dm.group(4) or 0)) * 24
-                + int(dm.group(6) or 0)) * 60
-                + int(dm.group(8) or 0)) * 60
-                + int(dm.group(10) or 0)
-            else:
-                return 0
-
+    pass
 
 class GetPodcastEpisode(Episode):
     '''
@@ -647,7 +662,7 @@ class GetPodcastEpisode(Episode):
         return self._author_id
 
 
-class GetArtistEpisode(Episode, GetArtistItemWrapper):
+class GetArtistEpisode(Video, GetArtistItemWrapper):
     '''
     Wrapper Class for an episode obtained from YTMusic.get_artist() function
     '''

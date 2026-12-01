@@ -6,15 +6,18 @@ import unicodedata
 from collections.abc import Callable
 from hashlib import sha1
 from http.cookies import SimpleCookie
+from typing import Any
 
 from requests import Response
 from requests.structures import CaseInsensitiveDict
 
 from ytmusicapi.constants import *
-from typing import Dict, Any
+from ytmusicapi.models.content.text_run import TextRun
+from ytmusicapi.navigation import nav
+from ytmusicapi.type_alias import JsonDict
 
 
-def initialize_headers() -> CaseInsensitiveDict:
+def initialize_headers() -> CaseInsensitiveDict[str]:
     return CaseInsensitiveDict(
         {
             "user-agent": USER_AGENT,
@@ -27,7 +30,7 @@ def initialize_headers() -> CaseInsensitiveDict:
     )
 
 
-def initialize_context() -> Dict[str, Any]:
+def initialize_context() -> JsonDict:
     return {
         "context": {
             "client": {
@@ -39,7 +42,7 @@ def initialize_context() -> Dict[str, Any]:
     }
 
 
-def get_visitor_id(request_func: Callable) -> Dict[str, str]:
+def get_visitor_id(request_func: Callable[[str], Response]) -> dict[str, str]:
     response = request_func(YTM_DOMAIN)
     matches = re.findall(r"ytcfg\.set\s*\(\s*({.+?})\s*\)\s*;", response.text)
     visitor_id = ""
@@ -87,7 +90,7 @@ def to_int(string: str) -> int:
     return int_value
 
 
-def sum_total_duration(item: Dict[str, Any]) -> int:
+def sum_total_duration(item: JsonDict) -> int:
     if "tracks" not in item:
         return 0
     return sum(
@@ -98,3 +101,22 @@ def sum_total_duration(item: Dict[str, Any]) -> int:
             for track in item["tracks"]
         ]
     )
+
+
+def parse_description_runs(descriptionRunsList: Any | None) -> tuple[str, list[TextRun]]:
+    if not isinstance(descriptionRunsList, list):
+        return "", []
+
+    description_runs: list[TextRun] = []
+    description = ""
+    for run in descriptionRunsList:
+        description += run["text"]
+
+        # hashtag runs carry a searchEndpoint instead of an urlEndpoint - treat them as plain text
+        link = nav(run, ["navigationEndpoint", "urlEndpoint", "url"], True)
+        if link is not None:
+            description_runs.append({"text": run["text"], "url": link})
+        else:
+            description_runs.append({"text": run["text"]})
+
+    return description, description_runs

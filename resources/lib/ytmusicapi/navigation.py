@@ -1,6 +1,8 @@
 """commonly used navigation paths"""
 
-from typing import Optional, List, Dict, Any, Literal, overload
+from typing import Any, Literal, overload
+
+from ytmusicapi.type_alias import JsonDict, JsonList
 
 CONTENT = ["contents", 0]
 RUN_TEXT = ["runs", 0, "text"]
@@ -83,10 +85,12 @@ HEADER_SIDE = [*HEADER, "musicSideAlignedItemRenderer"]
 HEADER_MUSIC_VISUAL = [*HEADER, "musicVisualHeaderRenderer"]
 DESCRIPTION_SHELF = ["musicDescriptionShelfRenderer"]
 DESCRIPTION = ["description", *RUN_TEXT]
+DESCRIPTION_RUN_LIST = ["description", RUN_TEXT[0]]
 CAROUSEL = ["musicCarouselShelfRenderer"]
 IMMERSIVE_CAROUSEL = ["musicImmersiveCarouselShelfRenderer"]
 CAROUSEL_CONTENTS = [*CAROUSEL, "contents"]
 CAROUSEL_TITLE = [*HEADER, "musicCarouselShelfBasicHeaderRenderer", *TITLE]
+CAROUSEL_STRAPLINE = [*HEADER, "musicCarouselShelfBasicHeaderRenderer", "strapline", "runs", 0]
 CARD_SHELF_TITLE = [*HEADER, "musicCardShelfHeaderBasicRenderer", *TITLE_TEXT]
 FRAMEWORK_MUTATIONS = ["frameworkUpdates", "entityBatchUpdate", "mutations"]
 TIMESTAMPED_LYRICS = [
@@ -99,19 +103,35 @@ TIMESTAMPED_LYRICS = [
     "timedLyricsModel",
     "lyricsData",
 ]
+ENGAGEMENT_BAR = [
+    "engagementBar",
+    "engagementBarViewModel",
+    "actions",
+    0,
+    "votingViewModel",
+    "initialState",
+]
+CREDITS_SECTIONS = [
+    "onResponseReceivedActions",
+    0,
+    "openPopupAction",
+    "popup",
+    "dismissableDialogRenderer",
+    "sections",
+]
 
 
 @overload
-def nav(root: Optional[Dict[str, Any]], items: List[Any], none_if_absent: Literal[False] = False) -> Any:
+def nav(root: JsonDict | None, items: list[Any], none_if_absent: Literal[False] = False) -> Any:
     """overload for mypy only"""
 
 
 @overload
-def nav(root: Optional[Dict[str, Any]], items: List[Any], none_if_absent: Literal[True] = True) -> Optional[Any]:
+def nav(root: JsonDict | None, items: list[Any], none_if_absent: Literal[True] = True) -> Any | None:
     """overload for mypy only"""
 
 
-def nav(root: Optional[Dict[str, Any]], items: List[Any], none_if_absent: bool = False) -> Optional[Any]:
+def nav(root: JsonDict | None, items: list[Any], none_if_absent: bool = False) -> Any | None:
     """Access a nested object in root by item sequence."""
     if root is None:
         return None
@@ -126,8 +146,8 @@ def nav(root: Optional[Dict[str, Any]], items: List[Any], none_if_absent: bool =
 
 
 def find_object_by_key(
-    object_list: List[Dict[str, Any]], key: str, nested: Optional[str] = None, is_key: bool = False
-) -> Optional[Dict[str, Any]]:
+    object_list: JsonList, key: str, nested: str | None = None, is_key: bool = False
+) -> JsonDict | None:
     for item in object_list:
         if nested:
             item = item[nested]
@@ -137,7 +157,7 @@ def find_object_by_key(
     return None
 
 
-def find_objects_by_key(object_list: List[Dict[str, Any]], key: str, nested: Optional[str] = None) -> List[Dict[str, Any]]:
+def find_objects_by_key(object_list: JsonList, key: str, nested: str | None = None) -> JsonList:
     objects = []
     for item in object_list:
         if nested:

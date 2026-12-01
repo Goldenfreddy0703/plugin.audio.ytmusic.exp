@@ -2,13 +2,14 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Dict, Any, Optional, Protocol
+from typing import Protocol
 
 from requests import Response
 from requests.structures import CaseInsensitiveDict
 
 from ytmusicapi.auth.types import AuthType
 from ytmusicapi.parsers.i18n import Parser
+from ytmusicapi.type_alias import JsonDict
 
 
 class MixinProtocol(Protocol):
@@ -18,21 +19,21 @@ class MixinProtocol(Protocol):
 
     parser: Parser
 
-    proxies: Optional[Dict[str, str]]
+    proxies: dict[str, str] | None
 
     def _check_auth(self) -> None:
         """checks if self has authentication"""
 
-    def _send_request(self, endpoint: str, body: Dict[str, Any], additionalParams: str = "") -> Dict[str, Any]:
+    def _send_request(self, endpoint: str, body: JsonDict, additionalParams: str = "") -> JsonDict:
         """for sending post requests to YouTube Music"""
 
-    def _send_get_request(self, url: str, params: Optional[Dict[str, Any]] = None) -> Response:
+    def _send_get_request(self, url: str, params: JsonDict | None = None) -> Response:
         """for sending get requests to YouTube Music"""
 
     @contextmanager
-    def as_mobile(self) -> Iterator:
+    def as_mobile(self) -> Iterator[None]:
         """context-manager, that allows requests as the YouTube Music Mobile-App"""
 
     @property
-    def headers(self) -> CaseInsensitiveDict:
+    def headers(self) -> CaseInsensitiveDict[str]:
         """property for getting request headers"""

@@ -1,8 +1,8 @@
 from ytmusicapi.navigation import *
-from typing import List, Dict, Any
+from ytmusicapi.type_alias import JsonList
 
 
-def parse_artists_runs(runs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def parse_artists_runs(runs: JsonList) -> JsonList:
     """Returns artist names and IDs. Skips every other run to avoid separators."""
     artists = []
     for j in range(int(len(runs) / 2) + 1):

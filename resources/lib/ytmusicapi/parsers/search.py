@@ -1,4 +1,4 @@
-from typing import List, Dict, Any, Optional, Union
+from ytmusicapi.type_alias import JsonDict, JsonList
 
 from ..helpers import to_int
 from ._utils import *
@@ -20,7 +20,7 @@ ALL_RESULT_TYPES = [
 API_RESULT_TYPES = ["single", "ep", *ALL_RESULT_TYPES]
 
 
-def get_search_result_type(result_type_local: str, result_types_local: List[str]) -> Optional[str]:
+def get_search_result_type(result_type_local: str, result_types_local: list[str]) -> str | None:
     if not result_type_local:
         return None
     result_type_local = result_type_local.lower()
@@ -33,7 +33,7 @@ def get_search_result_type(result_type_local: str, result_types_local: List[str]
     return result_type
 
 
-def parse_top_result(data: Dict[str, Any], search_result_types: List[str]) -> Dict[str, Any]:
+def parse_top_result(data: JsonDict, search_result_types: list[str]) -> JsonDict:
     result_type = get_search_result_type(nav(data, SUBTITLE), search_result_types)
     # header element is missing in some edge cases (#799)
     category = nav(data, CARD_SHELF_TITLE, True) or "Top result"
@@ -83,9 +83,9 @@ def parse_top_result(data: Dict[str, Any], search_result_types: List[str]) -> Di
     return search_result
 
 
-def parse_search_result(data: Dict[str, Any], result_type: Optional[str], category: Optional[str]) -> Dict[str, Any]:
+def parse_search_result(data: JsonDict, result_type: str | None, category: str | None) -> JsonDict:
     default_offset = (not result_type or result_type == "album") * 2
-    search_result: Dict[str, Any] = {"category": category}
+    search_result: JsonDict = {"category": category}
     video_type = nav(data, [*PLAY_BUTTON, "playNavigationEndpoint", *NAVIGATION_VIDEO_TYPE], True)
 
     # determine result type based on browseId
@@ -128,9 +128,11 @@ def parse_search_result(data: Dict[str, Any], result_type: Optional[str], catego
     elif result_type == "playlist":
         flex_item = nav(get_flex_column_item(data, 1), TEXT_RUNS)
         has_author = len(flex_item) == default_offset + 3
-        search_result["itemCount"] = (get_item_text(data, 1, default_offset + has_author * 2) or "").split(
-            " "
-        )[0]
+        item_info_text = (get_item_text(data, 1, has_author * 2) or "").split(" ")
+
+        search_result["itemCount"] = (
+            item_info_text[0] if len(item_info_text) >= 2 and item_info_text[1] == "songs" else None
+        )
         if search_result["itemCount"] and search_result["itemCount"].isnumeric():
             search_result["itemCount"] = to_int(search_result["itemCount"])
         search_result["author"] = None if not has_author else get_item_text(data, 1, default_offset)
@@ -180,6 +182,14 @@ def parse_search_result(data: Dict[str, Any], result_type: Optional[str], catego
         )
         search_result["videoType"] = video_type
 
+    if result_type in ["song", "video", "episode"]:
+        isAvailable = True
+        if "musicItemRendererDisplayPolicy" in data:
+            isAvailable = (
+                data["musicItemRendererDisplayPolicy"] != "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"
+            )
+        search_result["isAvailable"] = isAvailable
+
     if result_type in ["song", "video", "album"]:
         search_result["duration"] = None
         search_result["year"] = None
@@ -214,14 +224,14 @@ def parse_search_result(data: Dict[str, Any], result_type: Optional[str], catego
 
 
 def parse_search_results(
-    results: List[Dict[str, Any]],
-    resultType: Optional[str] = None,
-    category: Optional[str] = None,
-) -> List[Dict[str, Any]]:
+    results: JsonList,
+    resultType: str | None = None,
+    category: str | None = None,
+) -> JsonList:
     return [parse_search_result(result[MRLIR], resultType, category) for result in results]
 
 
-def get_search_params(filter: Optional[str], scope: Optional[str], ignore_spelling: bool) -> Optional[str]:
+def get_search_params(filter: str | None, scope: str | None, ignore_spelling: bool) -> str | None:
     """
     Get search params for search query string based on user input
 
@@ -294,7 +304,7 @@ def _get_param2(filter: str) -> str:
     return filter_params[filter]
 
 
-def parse_search_suggestions(results: Dict[str, Any], detailed_runs: bool) -> Union[List[str], List[Dict[str, Any]]]:
+def parse_search_suggestions(results: JsonDict, detailed_runs: bool) -> list[str] | JsonList:
     if not results.get("contents", [{}])[0].get("searchSuggestionsSectionRenderer", {}).get("contents", []):
         return []
 

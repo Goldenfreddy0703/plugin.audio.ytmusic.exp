@@ -1,17 +1,17 @@
-from ytmusicapi.helpers import to_int
-from typing import Dict, Any
+from ytmusicapi.helpers import parse_description_runs, to_int
+from ytmusicapi.type_alias import JsonDict
 
 from ._utils import *
 from .artists import parse_artists_runs
 from .songs import parse_like_status, parse_song_runs
 
 
-def parse_album_header(response: Dict[str, Any]) -> Dict[str, Any]:
+def parse_album_header(response: JsonDict) -> JsonDict:
     header = nav(response, HEADER_DETAIL)
     album = {
         "title": nav(header, TITLE_TEXT),
         "type": nav(header, SUBTITLE),
-        "thumbnails": nav(header, THUMBNAIL_CROPPED),
+        "thumbnails": nav(header, THUMBNAIL_CROPPED, True),
         "isExplicit": nav(header, SUBTITLE_BADGE_LABEL, True) is not None,
     }
 
@@ -40,16 +40,19 @@ def parse_album_header(response: Dict[str, Any]) -> Dict[str, Any]:
     return album
 
 
-def parse_album_header_2024(response: Dict[str, Any]) -> Dict[str, Any]:
+def parse_album_header_2024(response: JsonDict) -> JsonDict:
     header = nav(response, [*TWO_COLUMN_RENDERER, *TAB_CONTENT, *SECTION_LIST_ITEM, *RESPONSIVE_HEADER])
     album = {
         "title": nav(header, TITLE_TEXT),
         "type": nav(header, SUBTITLE),
-        "thumbnails": nav(header, THUMBNAILS),
+        "thumbnails": nav(header, THUMBNAILS, True),
         "isExplicit": nav(header, SUBTITLE_BADGE_LABEL, True) is not None,
     }
-
-    album["description"] = nav(header, ["description", *DESCRIPTION_SHELF, *DESCRIPTION], True)
+    description, description_runs = parse_description_runs(
+        nav(header, ["description", *DESCRIPTION_SHELF, *DESCRIPTION_RUN_LIST], True)
+    )
+    album["description"] = description
+    album["descriptionRuns"] = description_runs
 
     album_info = parse_song_runs(header["subtitle"]["runs"][2:])
     strapline_runs = nav(header, ["straplineTextOne", "runs"], True)
@@ -88,6 +91,6 @@ def parse_album_header_2024(response: Dict[str, Any]) -> Dict[str, Any]:
     return album
 
 
-def parse_album_playlistid_if_exists(data: Optional[Dict[str, Any]]) -> Optional[str]:
+def parse_album_playlistid_if_exists(data: JsonDict | None) -> str | None:
     """the content of the data changes based on whether the user is authenticated or not"""
     return nav(data, WATCH_PID, True) or nav(data, WATCH_PLAYLIST_ID, True) if data else None

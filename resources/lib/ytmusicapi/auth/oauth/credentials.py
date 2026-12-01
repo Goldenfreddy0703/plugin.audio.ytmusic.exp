@@ -1,7 +1,6 @@
 import typing
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional, Dict, Any
 
 import requests
 from requests import Response
@@ -14,6 +13,7 @@ from ytmusicapi.constants import (
 )
 
 from ...exceptions import YTMusicServerError
+from ...type_alias import JsonDict
 from .exceptions import BadOAuthClient, UnauthorizedOAuthClient
 from .models import AuthCodeDict, BaseTokenDict, RefreshableTokenDict
 
@@ -51,8 +51,8 @@ class OAuthCredentials(Credentials):
         self,
         client_id: str,
         client_secret: str,
-        session: Optional[requests.Session] = None,
-        proxies: Optional[dict] = None,
+        session: requests.Session | None = None,
+        proxies: dict[str, str] | None = None,
     ):
         """
         :param client_id: Optional. Set the GoogleAPI ``client_id`` used for auth flows.
@@ -80,7 +80,7 @@ class OAuthCredentials(Credentials):
         code_response = self._send_request(OAUTH_CODE_URL, data={"scope": OAUTH_SCOPE})
         return typing.cast(AuthCodeDict, code_response.json())
 
-    def _send_request(self, url: str, data: Dict[str, Any]) -> Response:
+    def _send_request(self, url: str, data: JsonDict) -> Response:
         """Method for sending post requests with required client_id and User-Agent modifications"""
 
         data.update({"client_id": self.client_id})

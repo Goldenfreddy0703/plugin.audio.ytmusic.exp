@@ -22,7 +22,7 @@ class Navigation:
             {"title": self.lang(30228), "params": {"path": "home"}, "icon": "home.png"},
             {"title": "YtMusic " + self.lang(30209), "params": {"path": "ytmusic_library"}, "icon": "library.png"},
             {"title": "YtMusic " + self.lang(30234), "params": {"path": "uploads_library"}, "icon": "upload_music.png"},
-            {"title": self.lang(30229), "params": {"path": "moods_genres"}, "icon": "moods_&_genres.png"},
+            {"title": self.lang(30229), "params": {"path": "moods_categories"}, "icon": "moods_&_genres.png"},
             {"title": self.lang(30208), "params": {"path": "search"}, "icon": "search.png"},
             {"title": self.lang(30230), "params": {"path": "playlist", "playlist_id": "LM"}, "icon": "likes.png"},
             {"title": self.lang(30231), "params": {"path": "playlist", "playlist_id": "history"}, "icon": "history.png"},
@@ -155,12 +155,11 @@ class Navigation:
             sortMethods = [xbmcplugin.SORT_METHOD_ARTIST_IGNORE_THE]
             content = "artists"
 
-        elif path == "moods_genres":
-            listItems = self.getMoodsGenres()
+        elif path == "moods_categories":
+            listItems = self.getMoodsCategories()
 
-        elif path == "mood_playlists":
-            listItems = self.getMoodPlaylists(get('params'))
-            sortMethods = [xbmcplugin.SORT_METHOD_LABEL_IGNORE_THE]
+        elif path == "moods_genres":
+            listItems = self.getMoodsGenres(get('params'))
             content = "playlists"
 
         elif path == "home":
@@ -577,65 +576,93 @@ class Navigation:
     def getSubscriptions(self):
         return self.createArtistFolders(wrapper.Artist.wrap(self.api.getApi().get_library_subscriptions(limit=None)))
     
-    def getMoodsGenres(self):
+    def getMoodsCategories(self):
         listItems = []
         result = self.api.getApi().get_mood_categories()
         for section, categories in result.items():
             listItems.append(self.createFolder(utils.getTitle(section), {'path': 'none'}, arturl=utils.get_icon_path('explore.png')))
             for category in categories:
-                params = {'path': 'mood_playlists', 'params': category['params']}
+                params = {'path': 'moods_genres', 'params': category['params']}
                 listItems.append(self.createFolder(category['title'], params))
         return listItems
         
-    def getMoodPlaylists(self, params):
-        return self.createPlaylistFolders(wrapper.Playlist.wrap(self.api.getApi().get_mood_playlists(params)))
+    def getMoodsGenres(self, params):
+        listItems = []
+        result = self.api.getApi().get_moods_genres(params)
+        list_icons = {
+            'Songs': 'songs.png',
+            'Featured playlists': 'queue.png',
+            'Community playlists': 'queue.png',
+            'Music videos': 'ytmusic_icon.png',
+            'Albums': 'albums_1.png'
+        }
+        for section in filter(lambda s: s['contents'] and not s['contents'][0] is None, result):
+            icon = list_icons[section['title']] if section['title'] in list_icons else 'queue.png'
+            listItems.append(self.createFolder(utils.getTitle(section['title']), {'path': 'none'}, arturl=utils.get_icon_path(icon)))
+            for item in section['contents']:
+                if isinstance(item, dict):
+                    if 'subscribers' in item:
+                        listItems.extend(self.createArtistFolders([wrapper.HomeArtist(item)]))
+                    elif 'views' in item:
+                        listItems.extend(self.listSongs([wrapper.Video(item)]))
+                    elif 'videoId' in item:
+                        listItems.extend(self.listSongs([wrapper.Song(item)]))
+                    elif 'channel' in item:
+                        listItems.extend(self.createPodcastFolders([wrapper.Podcast(item)]))
+                    elif 'browseId' in item:
+                        listItems.extend(self.createAlbumFolders([wrapper.HomeAlbum(item)]))
+                    elif 'playlistId' in item:
+                        listItems.extend(self.createPlaylistFolders([wrapper.Playlist(item)]))
+        return listItems
+
     
     def getHome(self, continuation_params=None):
         listItems = []
         result, additional_params = self.api.getApi().get_home_paged(continuation_params)
+        home_icons = {
+            'Quick picks': 'trending.png',
+            'Forgotten favorites': 'likes.png',
+            'Long listening': 'explore.png',
+            'Listen again': 'repeat.png',
+            'Mixed for you': 'shuffle.png',
+            'Jazz Artists': 'artists.png',
+            'Jazz playlists': 'queue.png',
+            'Jazz Favorites': 'likes.png',
+            'Jazz Styles': 'explore.png',
+            'Jazz Moods': 'moods_&_genres.png',
+            'Soothing tunes': 'moods_&_genres.png',
+            'Feeling good': 'moods_&_genres.png',
+            'Live performances': 'explore.png',
+            'Charts': 'charts.png',
+            'Covers and remixes': 'explore.png',
+            'Pop Moods': 'moods_&_genres.png',
+            'Pop playlists': 'queue.png',
+            'From the community': 'queue.png',
+            'From your library': 'albums_1.png',
+            'Recommended music videos': 'ytmusic_icon.png',
+            'Recommended albums': 'albums.png',
+            'Recommended radios': 'start_radio.png',
+            'Recommended artists': 'artists.png',
+            'Recommended playlists': 'queue.png',
+            'New releases': 'new_releases.png'
+        }
         for section in filter(lambda s: s['contents'] and not s['contents'][0] is None, result):
-            home_icons = {
-                'Quick picks': 'trending.png',
-                'Forgotten favorites': 'likes.png',
-                'Long listening': 'explore.png',
-                'Listen again': 'repeat.png',
-                'Mixed for you': 'shuffle.png',
-                'Jazz Artists': 'artists.png',
-                'Jazz playlists': 'queue.png',
-                'Jazz Favorites': 'likes.png',
-                'Jazz Styles': 'explore.png',
-                'Jazz Moods': 'moods_&_genres.png',
-                'Soothing tunes': 'moods_&_genres.png',
-                'Feeling good': 'moods_&_genres.png',
-                'Live performances': 'explore.png',
-                'Charts': 'charts.png',
-                'Covers and remixes': 'explore.png',
-                'Pop Moods': 'moods_&_genres.png',
-                'Pop playlists': 'queue.png',
-                'From the community': 'queue.png',
-                'From your library': 'albums_1.png',
-                'Recommended music videos': 'ytmusic_icon.png',
-                'Recommended albums': 'albums.png',
-                'Recommended radios': 'start_radio.png',
-                'Recommended artists': 'artists.png',
-                'Recommended playlists': 'queue.png',
-                'New releases': 'new_releases.png'
-            }
             icon = home_icons[section['title']] if section['title'] in home_icons else 'explore.png'
             listItems.append(self.createFolder(utils.getTitle(section['title']), {'path': 'none'}, arturl=utils.get_icon_path(icon)))
             for item in section['contents']:
-                if 'subscribers' in item:
-                    listItems.extend(self.createArtistFolders([wrapper.HomeArtist(item)]))
-                elif 'views' in item:
-                    listItems.extend(self.listSongs([wrapper.Video(item)]))
-                elif 'videoId' in item:
-                    listItems.extend(self.listSongs([wrapper.Song(item)]))
-                elif 'channel' in item:
-                    listItems.extend(self.createPodcastFolders([wrapper.Podcast(item)]))
-                elif 'browseId' in item:
-                    listItems.extend(self.createAlbumFolders([wrapper.HomeAlbum(item)]))
-                elif 'playlistId' in item:
-                    listItems.extend(self.createPlaylistFolders([wrapper.Playlist(item)]))
+                if isinstance(item, dict):
+                    if 'subscribers' in item:
+                        listItems.extend(self.createArtistFolders([wrapper.HomeArtist(item)]))
+                    elif 'views' in item:
+                        listItems.extend(self.listSongs([wrapper.Video(item)]))
+                    elif 'videoId' in item:
+                        listItems.extend(self.listSongs([wrapper.Song(item)]))
+                    elif 'channel' in item:
+                        listItems.extend(self.createPodcastFolders([wrapper.Podcast(item)]))
+                    elif 'browseId' in item:
+                        listItems.extend(self.createAlbumFolders([wrapper.HomeAlbum(item)]))
+                    elif 'playlistId' in item:
+                        listItems.extend(self.createPlaylistFolders([wrapper.Playlist(item)]))
         if additional_params:
             listItems.append(self.createFolder(">> %s >>" % str.upper(self.lang(30233)), {'path': 'home', 'params': additional_params}, arturl=utils.get_icon_path('play_next.png')))
         return listItems

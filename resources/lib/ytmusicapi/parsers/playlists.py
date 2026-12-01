@@ -2,14 +2,15 @@ import re
 
 from ytmusicapi.continuations import *
 from ytmusicapi.helpers import sum_total_duration
-from typing import List, Dict, Any, Optional
+from ytmusicapi.models.content.enums import VoteStatus
+from ytmusicapi.type_alias import JsonDict, JsonList, ParseFuncType, RequestFuncBodyType
 
 from ..helpers import to_int
 from .songs import *
 
 
-def parse_playlist_header(response: Dict[str, Any]) -> Dict[str, Any]:
-    playlist: Dict[str, Any] = {}
+def parse_playlist_header(response: JsonDict) -> JsonDict:
+    playlist: JsonDict = {}
     editable_header = nav(response, [*HEADER, *EDITABLE_PLAYLIST_DETAIL_HEADER], True)
     playlist["owned"] = editable_header is not None
     playlist["privacy"] = "PUBLIC"
@@ -32,13 +33,13 @@ def parse_playlist_header(response: Dict[str, Any]) -> Dict[str, Any]:
     return playlist
 
 
-def parse_playlist_header_meta(header: Dict[str, Any]) -> Dict[str, Any]:
+def parse_playlist_header_meta(header: JsonDict) -> JsonDict:
     playlist_meta = {
         "views": None,
         "duration": None,
         "trackCount": None,
         "title": "".join([run["text"] for run in header.get("title", {}).get("runs", [])]),
-        "thumbnails": nav(header, THUMBNAILS),
+        "thumbnails": nav(header, THUMBNAILS, True),
     }
     if "facepile" in header:
         avatar_renderer = nav(header, ["facepile", "avatarStackViewModel", "rendererContext"])
@@ -74,7 +75,7 @@ def parse_playlist_header_meta(header: Dict[str, Any]) -> Dict[str, Any]:
                     True,
                 ),
             }
-    if "runs" in header["secondSubtitle"]:
+    if "runs" in header.get("secondSubtitle", {}):
         second_subtitle_runs = header["secondSubtitle"]["runs"]
         has_views = (len(second_subtitle_runs) > 3) * 2
         playlist_meta["views"] = None if not has_views else to_int(second_subtitle_runs[0]["text"])
@@ -93,9 +94,9 @@ def parse_playlist_header_meta(header: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def parse_audio_playlist(
-    response: Dict[str, Any], limit: Optional[int], request_func: Callable
-) -> Dict[str, Any]:
-    playlist: Dict[str, Any] = {
+    response: JsonDict, limit: int | None, request_func: RequestFuncBodyType
+) -> JsonDict:
+    playlist: JsonDict = {
         "owned": False,
         "privacy": "PUBLIC",
         "description": None,
@@ -110,7 +111,6 @@ def parse_audio_playlist(
     content_data = nav(section_list, [*CONTENT, "musicPlaylistShelfRenderer"])
 
     playlist["id"] = nav(content_data, ["targetId"])
-    playlist["trackCount"] = nav(content_data, ["collapsedItemCount"])
 
     playlist["tracks"] = []
     if "contents" in content_data:
@@ -119,6 +119,8 @@ def parse_audio_playlist(
         parse_func: ParseFuncType = lambda contents: parse_playlist_items(contents)
         playlist["tracks"].extend(get_continuations_2025(content_data, limit, request_func, parse_func))
 
+    playlist["trackCount"] = len(playlist["tracks"])
+
     playlist["title"] = playlist["tracks"][0]["album"]["name"]
 
     playlist["duration_seconds"] = sum_total_duration(playlist)
@@ -126,10 +128,10 @@ def parse_audio_playlist(
 
 
 def parse_playlist_items(
-    results: List[Dict[str, Any]],
+    results: JsonList,
     is_album: bool = False,
     is_collaborative: bool = False,
-) -> List[Dict[str, Any]]:
+) -> JsonList:
     songs = []
     for result in results:
         if MRLIR not in result:
@@ -143,11 +145,11 @@ def parse_playlist_items(
 
 
 def parse_playlist_item(
-    data: Dict[str, Any],
+    data: JsonDict,
     is_album: bool = False,
     is_collaborative: bool = False,
-) -> Optional[Dict[str, Any]]:
-    videoId = setVideoId = None
+) -> JsonDict | None:
+    videoId = setVideoId = creditsBrowseId = None
     like = None
 
     # if the item has a menu, find its setVideoId
@@ -160,16 +162,21 @@ def parse_playlist_item(
                     videoId = nav(
                         menu_service, ["playlistEditEndpoint", "actions", 0, "removedVideoId"], True
                     )
+            elif MNIR in item:
+                maybe_credits_browse_id = nav(item, [MNIR, *NAVIGATION_BROWSE_ID], True)
+                if maybe_credits_browse_id and maybe_credits_browse_id.startswith("MPTC"):
+                    creditsBrowseId = maybe_credits_browse_id
 
-    song_menu_data = dict({"inLibrary": None, "pinnedToListenAgain": None}, **parse_song_menu_data(data))	
+    song_menu_data = {"inLibrary": None, "pinnedToListenAgain": None} | parse_song_menu_data(data)
 
     # if item is not playable, the videoId was retrieved above
-    if nav(data, PLAY_BUTTON, none_if_absent=True) is not None:
-        if "playNavigationEndpoint" in nav(data, PLAY_BUTTON):
-            videoId = nav(data, PLAY_BUTTON)["playNavigationEndpoint"]["watchEndpoint"]["videoId"]
+    if nav(data, PLAY_BUTTON, none_if_absent=True) is not None and "playNavigationEndpoint" in nav(
+        data, PLAY_BUTTON
+    ):
+        videoId = nav(data, PLAY_BUTTON)["playNavigationEndpoint"]["watchEndpoint"]["videoId"]
 
-            if "menu" in data:
-                like = nav(data, MENU_LIKE_STATUS, True)
+        if "menu" in data:
+            like = nav(data, MENU_LIKE_STATUS, True)
 
     isAvailable = True
     if "musicItemRendererDisplayPolicy" in data:
@@ -261,6 +268,17 @@ def parse_playlist_item(
         True,
     )
 
+    voting_status = nav(data, ENGAGEMENT_BAR, none_if_absent=True)
+
+    community_vote_status = (
+        None
+        if voting_status is None
+        else {
+            "netVoteValue": voting_status["votes"],
+            "status": VoteStatus(voting_status["status"]),
+        }
+    )
+
     song = {
         "videoId": videoId,
         "title": title,
@@ -273,6 +291,7 @@ def parse_playlist_item(
         "isExplicit": isExplicit,
         "videoType": videoType,
         "views": views,
+        "communityVoteStatus": community_vote_status,
     }
 
     if is_album:
@@ -283,6 +302,8 @@ def parse_playlist_item(
         song["duration_seconds"] = parse_duration(duration)
     if setVideoId:
         song["setVideoId"] = setVideoId
+    if creditsBrowseId:
+        song["creditsBrowseId"] = creditsBrowseId
 
     return song
 
