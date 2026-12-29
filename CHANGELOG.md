@@ -1,6 +1,6 @@
 # Changelog
 
-##v1.1 (2026-12-01)
+##v1.1.1 (2026-12-29)
 - Update to ytmusicapi 1.12.4 (including a pull request to fix moods & genres)
 - Use YouTube Addon for all playback, removing pytubefix as a dependency
 - :warning: IMPORTANT: By integrating an unmodified copy of ytmusicapi, the plugin now requires python 3.10. Python 3.10 should be present on all linux platforms but is available only on Windows only in Kodi 22 Piers or later
